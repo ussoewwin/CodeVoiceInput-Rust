@@ -51,6 +51,26 @@ Powered by **speech.cpp v0.19.0** (`speech.dll` C ABI) with a bundled **CUDA Fla
 
 ---
 
+## System Requirements
+
+| Component | Requirement / Notes |
+|---|---|
+| **OS** | Windows 10 / 11 (64-bit, `x86_64`) |
+| **Python** | Not required (100% native Rust) |
+| **Runtime Libraries** | Microsoft Visual C++ Redistributable (x64, `VCRUNTIME140.dll`) and an OpenGL-capable display driver (for the `eframe` GUI) |
+| **Microphone** | Any Windows audio input device (`winmm.dll`, 16 kHz mono PCM) |
+| **GPU — CUDA FlashAttention** (`runtime/speech-cuda/`) | NVIDIA Blackwell GPU (RTX 50 series; bundled `ggml-cuda.dll` targets `sm_120a`), CUDA 13-capable NVIDIA driver, and **CUDA Toolkit 13.x** (`cublas64_13.dll` / `cudart64_13.dll` auto-discovered via `CUDA_PATH` or `%ProgramFiles%\NVIDIA GPU Computing Toolkit\CUDA\v*\bin\x64`). Other NVIDIA architectures (e.g., RTX 20/30/40) automatically fall back to the bundled Vulkan/CPU runtime unless `speech.cpp` is rebuilt for that SM architecture. |
+| **GPU / CPU Fallback** (`runtime/speech/`) | Any Vulkan-capable GPU (NVIDIA / AMD / Intel) or `x86_64` CPU (auto-dispatches SSE4.2 / AVX2 / AVX-512 via bundled `ggml-cpu-*.dll`). `haas-ja-v1.0:q8_0` and `Silero VAD v6.2` run natively on CPU with **0 MB VRAM**. |
+| **VRAM** | ~3 GB+ free recommended for `qwen3-asr-1.7b:q8_0` (~1.5 GB+ for `qwen3-asr-0.6b:q8_0`); **0 MB VRAM** in CPU-only mode (`haas-ja-v1.0:q8_0` + Silero VAD) |
+| **System RAM** | 8 GB minimum (16 GB+ recommended) |
+| **Storage** | ~120 MB for the app and bundled runtimes + ~0.7–2.5 GB per downloaded GGUF model (`models/`) |
+| **Network** | Only required for initial model downloads (`speech.exe pull`); fully offline during normal use |
+| **Build from Source** *(optional)* | Rust (`x86_64-pc-windows-msvc`) + Visual Studio Build Tools (MSVC) |
+
+> **Administrator (UIPI) Note**: On Windows, a non-elevated process cannot send `SendInput` keystrokes (`Ctrl+V`) or observe global hotkeys targeting an elevated window. To auto-paste into applications running as Administrator, launch `code-voice-input.exe` as Administrator as well.
+
+---
+
 ## Supported Models
 
 Download and switch models from the **Model & GPU** tab (fetched with SHA-256 verification via `speech.exe pull`). Model weights are stored in `models/` and excluded from Git.

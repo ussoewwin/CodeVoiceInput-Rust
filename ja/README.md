@@ -52,6 +52,26 @@ Python 依存ゼロ・100% ネイティブ **Rust** (`eframe`/`egui`) で動作�
 
 ---
 
+## 動作環境
+
+| 項目 | 要件・備考 |
+|---|---|
+| **OS** | Windows 10 / 11（64bit、`x86_64`） |
+| **Python** | 不要（100% ネイティブ Rust） |
+| **ランタイムライブラリ** | Microsoft Visual C++ 再頒布可能パッケージ（x64、`VCRUNTIME140.dll`）、OpenGL 対応ディスプレイドライバ（`eframe` GUI 用） |
+| **マイク** | Windows 標準の音声入力デバイス（`winmm.dll`、16 kHz モノラル PCM） |
+| **GPU — CUDA FlashAttention**（`runtime/speech-cuda/`） | NVIDIA Blackwell GPU（RTX 50 シリーズ。同梱 `ggml-cuda.dll` は `sm_120a` ターゲット）、CUDA 13 対応ドライバ、および **CUDA Toolkit 13.x**（`cublas64_13.dll` / `cudart64_13.dll` を `CUDA_PATH` または `%ProgramFiles%\NVIDIA GPU Computing Toolkit\CUDA\v*\bin\x64` から自動検出）。RTX 20/30/40 など他世代の NVIDIA GPU は、`speech.cpp` を対象 SM アーキテクチャで再ビルドしない限り同梱の Vulkan/CPU ランタイムへ自動フォールバックします。 |
+| **GPU / CPU フォールバック**（`runtime/speech/`） | Vulkan 対応 GPU（NVIDIA / AMD / Intel）または `x86_64` CPU（同梱 `ggml-cpu-*.dll` により SSE4.2 / AVX2 / AVX-512 を自動選択）。`haas-ja-v1.0:q8_0` と `Silero VAD v6.2` は CPU のみ・**VRAM 0 MB** で動作します。 |
+| **VRAM** | `qwen3-asr-1.7b:q8_0` は空き約 3 GB 以上推奨（`qwen3-asr-0.6b:q8_0` は約 1.5 GB 以上）。CPU 専用運用（`haas-ja-v1.0:q8_0` + Silero VAD）は **VRAM 0 MB** |
+| **システム RAM** | 最低 8 GB（16 GB 以上推奨） |
+| **ストレージ** | アプリ本体・同梱ランタイム約 120 MB ＋ ダウンロードした GGUF モデル 1 本あたり約 0.7〜2.5 GB（`models/`） |
+| **ネットワーク** | 初回のモデルダウンロード時（`speech.exe pull`）のみ必要。通常利用時は完全オフライン動作 |
+| **ソースビルド時**（任意） | Rust（`x86_64-pc-windows-msvc`）＋ Visual Studio Build Tools（MSVC） |
+
+> **管理者権限（UIPI）について**: Windows では通常権限のプロセスから管理者権限で動作中のウィンドウへ `SendInput`（`Ctrl+V`）やホットキー監視を行うことが制限されます。管理者権限のアプリへ自動入力したい場合は、`code-voice-input.exe` も管理者として実行してください。
+
+---
+
 ## 対応モデル
 
 モデルは GUI の **「モデル・GPU」** タブからワンクリックでダウンロード・切替できます（`speech.exe pull` による SHA-256 検証付き）。モデル本体は `models/` に保存され、Git 管理対象外です。
