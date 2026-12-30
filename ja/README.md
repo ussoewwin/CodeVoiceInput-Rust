@@ -23,7 +23,7 @@ Python 依存ゼロ・100% ネイティブ **Rust** (`eframe`/`egui`) で動作�
 |---|---|---|
 | **左サイドバー** | ナビゲーション＆システム状態 | **メイン** / **モデル・GPU** / **辞書・誤変換** / **履歴・ログ** の 4 タブを切替。下部のシステム状態カードに、現在のステータス（`待機中` / `録音中` / `変換中`）、読込中モデル（`Qwen3-ASR 1.7B (Q8_0)`）、推論経路（`CUDA0 · FlashAttention`）、Silero VAD v6.2 稼働状態、およびワンクリックの **「VRAM 解放」** ボタンを常時表示します。 |
 | **右上** | 音声入力モニター | 現在のホットキー操作ガイドバッジ、自動検出した **入力先ウィンドウ名**、48 本ミラー型の **リアルタイム波形ビジュアライザー**（右上にモノスペース `RMS` 値表示）、および手動の **「録音開始 / 録音停止・入力」** ボタンを配置しています。 |
-| **中段・左** | ショートカット & 入力方式 | グローバルホットキー（`Left Ctrl` / `Right Ctrl` / `Ctrl+Shift+Space` / `Alt+Space` / `F9`）、`Left Ctrl` と `Right Ctrl` をワンクリックで切り替える **「左利き」** チェックボックス、および入力方式（**Toggle（ハンズフリー）** / **Push-to-Talk（長押し）**）を設定できます。 |
+| **中段・左** | ショートカット & 入力方式 | グローバルホットキー（`Left Ctrl` / `Right Ctrl` / `Ctrl+Shift+Space` / `Alt+Space` / `F9`）、右上に配置した **「左利き」** チェックボックス（`Left Ctrl` ↔ `Right Ctrl` 切替）、および入力方式（**Toggle（ハンズフリー）** / **Push-to-Talk（長押し）**）を設定できます。 |
 | **中段・右** | 動作オプション | フローティング HUD 表示、他アプリへのキー横取り、自動貼り付け（`Ctrl+V`）、クリップボード復元、効果音、Silero VAD 有効、および Toggle 無音自動停止（`0 ms` = 手動停止）を設定できます。 |
 | **下段** | 最新の認識結果 | 最新の変換結果（辞書置換が入った場合は `RAW:` 差分も併記）、音声長・推論時間・VAD 区間・ヒント使用バッジ、および **「入力先へ再貼り付け (Ctrl+V)」** / **「コピー」** / **「フォルダを開く」** ボタンを備えています。 |
 
@@ -48,7 +48,7 @@ Python 依存ゼロ・100% ネイティブ **Rust** (`eframe`/`egui`) で動作�
   - `Qwen3-ASR` 系では `prompt` 文脈誘導、`Haas-ASR JA v1.0` では `keywords` / `keywords_alpha` / `keywords_guard` による直接スコアブーストに対応。
   - プロンプトエコー除去ガード、幻覚ブロックリスト、最長一致置換、日本語文字隣接でも機能する ASCII 境界正規表現を搭載。
   - GUI 上での追加・削除・テストプレビューに加え、`vocab.json` の自動ホットリロードと `config.json` の `auto_scan_dirs` によるリポジトリ名自動スキャンに対応。
-- **ComfyUI 等との GPU 共存**: ヘッダーの **「VRAM 解放」** ボタンおよび無操作時の自動アンロードタイマーで、いつでも GPU メモリを解放できます。
+- **ComfyUI 等との GPU 共存**: 左サイドバー下部の **「VRAM 解放」** ボタンおよび無操作時の自動アンロードタイマーで、いつでも GPU メモリを解放できます。
 
 ---
 
@@ -87,6 +87,8 @@ $env:SPEECH_NO_UPDATE_CHECK = "1"
 5. **`Left Ctrl` を少し（約 0.22 秒）長押し**して録音開始（画面下に赤い HUD が表示されたら手を離して OK）。
 6. 話し終わったら **`Left Ctrl` を 1 回軽く押す**と、変換してカーソル位置へ自動入力されます。
 
+> **左利き設定**: **「ショートカット & 入力方式」** カード右上の **「左利き」** チェックを有効にすると、録音開始・終了のコントロールキーが `Right Ctrl` に切り替わります（同じ長押し開始・1 回押し停止／ショートカット競合なし）。
+
 > **CUDA 13 ランタイム DLL について**: `cudart64_13.dll`・`cublas64_13.dll`・`cublasLt64_13.dll` はリポジトリに含まれません。NVIDIA GPU 環境では `CUDA_PATH` または `%ProgramFiles%\NVIDIA GPU Computing Toolkit\CUDA\v*\bin\x64` から自動検出されます。
 
 ---
@@ -95,7 +97,7 @@ $env:SPEECH_NO_UPDATE_CHECK = "1"
 
 `config.json` と `vocab.json` は初回起動時に自動生成されます（Git 管理対象外）。
 
-- **`config.json`**: ホットキー（`lctrl` / `rctrl` / `ctrl+shift+space` / `alt+space` / `f9`）、入力方式（`toggle` / `push_to_talk`）、HUD 表示、Silero VAD しきい値、`keywords_alpha` / `keywords_guard`、クリップボード復元遅延、無操作時 VRAM 自動解放、`auto_scan_dirs`（リポジトリフォルダを列挙するとフォルダ名をヒントへ自動登録）。
+- **`config.json`**: ホットキー（`lctrl` / `rctrl` / `ctrl+shift+space` / `alt+space` / `f9`）、`left_handed`（`true` で `Right Ctrl`、`false` で `Left Ctrl`）、入力方式（`toggle` / `push_to_talk`）、HUD 表示、Silero VAD しきい値、`keywords_alpha` / `keywords_guard`、クリップボード復元遅延、無操作時 VRAM 自動解放、`auto_scan_dirs`（リポジトリフォルダを列挙するとフォルダ名をヒントへ自動登録）。
 - **`vocab.json`**: `initial_prompt_terms`、`extra_hotwords`、置換ルール `replacements`、正規表現 `regex_replacements`、幻覚除外 `hallucination_blocklist`。ファイル編集は次の変換から再起動なしで即反映されます。
 - **`history.log`**: UTF-8 認識履歴・処理時間ログ（Git 管理対象外）。
 
@@ -132,7 +134,7 @@ copy target\release\code-voice-input.exe .\code-voice-input.exe
 | `src/ui.rs` | `eframe`/`egui` 4 タブ GUI、バックグラウンドワーカー、自動入力・VRAM 管理 |
 | `src/speech_asr.rs` | `speech.dll` C API バインディング、CUDA FlashAttention / CPU / Vulkan ルーティング、Silero VAD v6.2、モデル DL |
 | `src/audio_in.rs` | ネイティブ `winmm.dll` 16kHz モノラル録音（`CALLBACK_EVENT`）、RMS・波形、無音トリミング |
-| `src/win32_io.rs` | 純 Win32 FFI: `WH_KEYBOARD_LL` フック（ショートカット安全な `Left Ctrl`）、入力先フォーカス管理、段階的 `SendInput` `Ctrl+V`、UTF-16 クリップボード |
+| `src/win32_io.rs` | 純 Win32 FFI: `WH_KEYBOARD_LL` フック（ショートカット安全な `Left Ctrl` / `Right Ctrl`）、入力先フォーカス管理、段階的 `SendInput` `Ctrl+V`、UTF-16 クリップボード |
 | `src/hud.rs` | 最前面・非フォーカス奪取型 Win32 GDI フローティング HUD |
 | `src/vocab.rs` | ホットリロード対応辞書、ディレクトリ自動スキャン、置換・正規表現処理、プロンプトエコーガード |
 | `src/config.rs` | 前方互換デフォルト付き JSON 設定管理 |
