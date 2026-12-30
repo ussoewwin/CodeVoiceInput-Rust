@@ -1,4 +1,8 @@
-# CodeVoiceInput-Rust
+<p align="center">
+  <img src="assets/logo.png" alt="CodeVoiceInput-Rust Logo" width="200">
+</p>
+
+<h1 align="center">CodeVoiceInput-Rust</h1>
 
 <table align="center">
   <tr>
