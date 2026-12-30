@@ -42,6 +42,28 @@ const TEXT_PRIMARY: egui::Color32 = egui::Color32::from_rgb(241, 245, 249);   //
 const TEXT_SECONDARY: egui::Color32 = egui::Color32::from_rgb(148, 163, 184); // #94A3B8
 const TEXT_MUTED: egui::Color32 = egui::Color32::from_rgb(100, 116, 139);     // #64748B
 
+const LOGO_BYTES: &[u8] = include_bytes!("../assets/logo-ui.jpg");
+
+fn load_logo_texture(ctx: &egui::Context) -> Option<egui::TextureHandle> {
+    let img = image::load_from_memory(LOGO_BYTES).ok()?.to_rgba8();
+    let (w, h) = img.dimensions();
+    let color_img = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], img.as_raw());
+    Some(ctx.load_texture("app_logo", color_img, egui::TextureOptions::LINEAR))
+}
+
+fn load_window_icon() -> Option<egui::IconData> {
+    let img = image::load_from_memory(LOGO_BYTES)
+        .ok()?
+        .resize_exact(64, 64, image::imageops::FilterType::Lanczos3)
+        .to_rgba8();
+    let (width, height) = img.dimensions();
+    Some(egui::IconData {
+        rgba: img.into_raw(),
+        width,
+        height,
+    })
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Main,
@@ -320,6 +342,7 @@ pub struct VoiceInputGui {
     toast_msg: String,
     toast_until: Option<Instant>,
     shutting_down: Arc<AtomicBool>,
+    logo_tex: Option<egui::TextureHandle>,
 }
 
 impl VoiceInputGui {
@@ -435,6 +458,8 @@ impl VoiceInputGui {
                 .ok();
         }
 
+        let logo_tex = load_logo_texture(&ctx);
+
         Self {
             root,
             config_path,
@@ -458,6 +483,7 @@ impl VoiceInputGui {
             toast_msg: String::new(),
             toast_until: None,
             shutting_down,
+            logo_tex,
         }
     }
 
@@ -503,7 +529,7 @@ impl VoiceInputGui {
             });
         });
 
-        ui.add_space(16.0);
+        ui.add_space(12.0);
 
         // Navigation buttons
         for (target, icon, label) in [
@@ -538,79 +564,96 @@ impl VoiceInputGui {
             if resp.clicked() {
                 self.tab = target;
             }
-            ui.add_space(3.0);
+            ui.add_space(2.0);
         }
 
-        // Bottom-pinned system status card
-        ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
-            ui.add_space(2.0);
-            egui::Frame::NONE
-                .fill(BG_CARD)
-                .stroke(egui::Stroke::new(1.0, BORDER_SUBTLE))
-                .corner_radius(10.0)
-                .inner_margin(egui::Margin::same(12))
-                .show(ui, |ui| {
-                    ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| {
-                        ui.set_width(ui.available_width());
-                        let (st_label, st_color) = status_display(&snap.status);
+        ui.add_space(10.0);
 
-                        ui.horizontal(|ui| {
-                            ui.label(egui::RichText::new("システム状態").font(bold_font(12.0)).color(TEXT_MUTED));
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                badge_pill(ui, &format!("● {st_label}"), st_color);
-                            });
-                        });
+        // System status card directly below navigation buttons
+        egui::Frame::NONE
+            .fill(BG_CARD)
+            .stroke(egui::Stroke::new(1.0, BORDER_SUBTLE))
+            .corner_radius(10.0)
+            .inner_margin(egui::Margin::same(12))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                let (st_label, st_color) = status_display(&snap.status);
 
-                        ui.add_space(8.0);
-                        ui.label(
-                            egui::RichText::new(compact_model_name(snap.active_model_id.as_deref()))
-                                .font(bold_font(12.5))
-                                .color(TEXT_PRIMARY),
-                        );
-                        ui.add_space(2.0);
-                        let bk_text = compact_backend_label(snap.active_device.as_deref(), &snap.backend_badge);
-                        let bk_col = if bk_text.contains("CUDA") { ACCENT_CYAN } else { ACCENT_GREEN };
-                        ui.label(egui::RichText::new(bk_text).size(11.5).color(bk_col));
-
-                        let vad_label = if snap.vad_available && self.cfg.vad_enabled {
-                            "Silero VAD v6.2: ON"
-                        } else if snap.vad_available {
-                            "Silero VAD v6.2: OFF"
-                        } else {
-                            "Silero VAD: 未配置"
-                        };
-                        let vad_col = if snap.vad_available && self.cfg.vad_enabled {
-                            ACCENT_GREEN
-                        } else {
-                            TEXT_MUTED
-                        };
-                        ui.label(egui::RichText::new(vad_label).size(11.5).color(vad_col));
-
-                        ui.add_space(10.0);
-                        let w = ui.available_width();
-                        if snap.active_model_id.is_some() {
-                            let btn = egui::Button::new(
-                                egui::RichText::new("VRAM 解放").color(TEXT_PRIMARY).font(bold_font(12.5)),
-                            )
-                            .fill(egui::Color32::from_rgb(38, 46, 62))
-                            .stroke(egui::Stroke::new(1.0, BORDER_SUBTLE))
-                            .corner_radius(7.0)
-                            .min_size(egui::vec2(w, 32.0));
-                            if ui.add(btn).clicked() {
-                                let _ = self.cmd_tx.send(WorkerCmd::UnloadModel);
-                            }
-                        } else if snap.status != "loading" && snap.status != "downloading" {
-                            if primary_button(ui, "モデル読込", ACCENT_BLUE, egui::vec2(w, 32.0)) {
-                                let _ = self.cmd_tx.send(WorkerCmd::LoadModel(self.cfg.selected_model_id.clone()));
-                            }
-                        } else {
-                            ui.centered_and_justified(|ui| {
-                                ui.small(egui::RichText::new("処理中...").color(TEXT_MUTED));
-                            });
-                        }
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new("システム状態").font(bold_font(12.0)).color(TEXT_MUTED));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        badge_pill(ui, &format!("● {st_label}"), st_color);
                     });
                 });
-        });
+
+                ui.add_space(8.0);
+                ui.label(
+                    egui::RichText::new(compact_model_name(snap.active_model_id.as_deref()))
+                        .font(bold_font(12.5))
+                        .color(TEXT_PRIMARY),
+                );
+                ui.add_space(2.0);
+                let bk_text = compact_backend_label(snap.active_device.as_deref(), &snap.backend_badge);
+                let bk_col = if bk_text.contains("CUDA") { ACCENT_CYAN } else { ACCENT_GREEN };
+                ui.label(egui::RichText::new(bk_text).size(11.5).color(bk_col));
+
+                let vad_label = if snap.vad_available && self.cfg.vad_enabled {
+                    "Silero VAD v6.2: ON"
+                } else if snap.vad_available {
+                    "Silero VAD v6.2: OFF"
+                } else {
+                    "Silero VAD: 未配置"
+                };
+                let vad_col = if snap.vad_available && self.cfg.vad_enabled {
+                    ACCENT_GREEN
+                } else {
+                    TEXT_MUTED
+                };
+                ui.label(egui::RichText::new(vad_label).size(11.5).color(vad_col));
+
+                ui.add_space(10.0);
+                let w = ui.available_width();
+                if snap.active_model_id.is_some() {
+                    let btn = egui::Button::new(
+                        egui::RichText::new("VRAM 解放").color(TEXT_PRIMARY).font(bold_font(12.5)),
+                    )
+                    .fill(egui::Color32::from_rgb(38, 46, 62))
+                    .stroke(egui::Stroke::new(1.0, BORDER_SUBTLE))
+                    .corner_radius(7.0)
+                    .min_size(egui::vec2(w, 32.0));
+                    if ui.add(btn).clicked() {
+                        let _ = self.cmd_tx.send(WorkerCmd::UnloadModel);
+                    }
+                } else if snap.status != "loading" && snap.status != "downloading" {
+                    if primary_button(ui, "モデル読込", ACCENT_BLUE, egui::vec2(w, 32.0)) {
+                        let _ = self.cmd_tx.send(WorkerCmd::LoadModel(self.cfg.selected_model_id.clone()));
+                    }
+                } else {
+                    ui.centered_and_justified(|ui| {
+                        ui.small(egui::RichText::new("処理中...").color(TEXT_MUTED));
+                    });
+                }
+            });
+
+        // Bottom-pinned tuxedo rabbit logo
+        if let Some(tex) = &self.logo_tex {
+            ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
+                ui.add_space(2.0);
+                let side = ui
+                    .available_width()
+                    .min((ui.available_height() - 8.0).max(80.0))
+                    .min(192.0);
+                egui::Frame::NONE
+                    .stroke(egui::Stroke::new(1.0, BORDER_SUBTLE))
+                    .corner_radius(egui::CornerRadius::same(10))
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::Image::new((tex.id(), egui::vec2(side, side)))
+                                .corner_radius(egui::CornerRadius::same(10)),
+                        );
+                    });
+            });
+        }
     }
 
     fn render_main_tab(&mut self, ui: &mut egui::Ui, snap: &SharedUiState) {
@@ -2175,11 +2218,15 @@ fn worker_loop(
 }
 
 pub fn run_gui(root: PathBuf) -> Result<(), String> {
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_inner_size([1060.0, 720.0])
+        .with_min_inner_size([860.0, 600.0])
+        .with_title("CodeVoiceInput (Rust + CUDA FlashAttention)");
+    if let Some(icon) = load_window_icon() {
+        viewport = viewport.with_icon(icon);
+    }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1060.0, 720.0])
-            .with_min_inner_size([860.0, 600.0])
-            .with_title("CodeVoiceInput (Rust + CUDA FlashAttention)"),
+        viewport,
         ..Default::default()
     };
     eframe::run_native(

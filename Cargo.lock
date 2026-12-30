@@ -259,6 +259,7 @@ name = "code-voice-input"
 version = "1.0.0"
 dependencies = [
  "eframe",
+ "image",
  "libloading",
  "regex",
  "serde",
@@ -865,6 +866,8 @@ dependencies = [
  "num-traits",
  "png",
  "tiff",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
