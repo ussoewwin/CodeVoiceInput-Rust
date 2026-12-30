@@ -187,6 +187,52 @@ extern "system" {
     fn AttachThreadInput(id_attach: u32, id_attach_to: u32, f_attach: i32) -> i32;
     fn GetWindowTextW(hwnd: *mut c_void, lp_string: *mut u16, n_max_count: i32) -> i32;
     fn GetWindowTextLengthW(hwnd: *mut c_void) -> i32;
+    fn EnumWindows(lp_enum_func: unsafe extern "system" fn(*mut c_void, isize) -> i32, l_param: isize) -> i32;
+    fn GetWindowLongW(hwnd: *mut c_void, n_index: i32) -> i32;
+    fn PostMessageW(hwnd: *mut c_void, msg: u32, w_param: usize, l_param: isize) -> i32;
+}
+
+const GWL_STYLE: i32 = -16;
+const WS_CAPTION: i32 = 0x00C0_0000;
+const WM_CLOSE: u32 = 0x0010;
+
+unsafe extern "system" fn enum_self_main_proc(hwnd: *mut c_void, l_param: isize) -> i32 {
+    let mut pid = 0u32;
+    GetWindowThreadProcessId(hwnd, &mut pid);
+    if pid != GetCurrentProcessId() {
+        return 1;
+    }
+    let style = GetWindowLongW(hwnd, GWL_STYLE);
+    if (style & WS_CAPTION) != WS_CAPTION {
+        return 1;
+    }
+    let title = window_title(hwnd as usize);
+    if title.contains("CodeVoiceInput") && title != "CodeVoiceInputTray" {
+        let out = &mut *(l_param as *mut usize);
+        *out = hwnd as usize;
+        return 0;
+    }
+    1
+}
+
+/// Find the process's main `eframe`/`winit` top-level window HWND (works even when hidden or minimized).
+pub fn find_self_main_hwnd() -> Option<usize> {
+    let mut found: usize = 0;
+    unsafe {
+        EnumWindows(enum_self_main_proc, (&mut found as *mut usize) as isize);
+    }
+    if found != 0 {
+        Some(found)
+    } else {
+        None
+    }
+}
+
+/// Post `WM_CLOSE` to a window handle (wakes hidden/minimized windows cleanly).
+pub fn post_close_window(hwnd: usize) {
+    if hwnd != 0 {
+        unsafe { PostMessageW(hwnd as *mut c_void, WM_CLOSE, 0, 0) };
+    }
 }
 
 #[link(name = "advapi32")]

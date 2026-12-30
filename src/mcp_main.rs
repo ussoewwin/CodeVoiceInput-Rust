@@ -121,6 +121,7 @@ fn list_tools() -> Vec<Value> {
                 "restore_clipboard": { "type": "boolean" },
                 "sound_effects": { "type": "boolean" },
                 "show_hud": { "type": "boolean" },
+                "minimize_to_tray": { "type": "boolean" },
                 "vad_enabled": { "type": "boolean" },
                 "vad_threshold": { "type": "number" },
                 "auto_stop_silence_ms": { "type": "integer" },
@@ -252,6 +253,9 @@ fn apply_config_patch_local(cfg: &mut AppConfig, patch: &Value) -> Result<(), St
     }
     if let Some(v) = obj.get("show_hud").and_then(|v| v.as_bool()) {
         cfg.show_hud = v;
+    }
+    if let Some(v) = obj.get("minimize_to_tray").and_then(|v| v.as_bool()) {
+        cfg.minimize_to_tray = v;
     }
     if let Some(v) = obj.get("vad_enabled").and_then(|v| v.as_bool()) {
         cfg.vad_enabled = v;

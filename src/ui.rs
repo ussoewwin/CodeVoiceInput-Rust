@@ -18,6 +18,7 @@ use crate::speech_asr::{
     find_catalog_entry, pull_model, resolve_model_file, resolve_speech_runtime, DeviceInfo,
     RuntimeBackend, SpeechAsrEngine, MODEL_CATALOG,
 };
+use crate::tray::{TrayEvent, TrayIcon};
 use crate::vocab::VocabManager;
 use crate::win32_io::{self, GlobalHotkeyHook, HotkeyEvent};
 
@@ -153,6 +154,7 @@ struct SharedUiState {
     vad_enabled: bool,
     auto_paste: bool,
     show_hud: bool,
+    minimize_to_tray: bool,
     auto_stop_silence_ms: u64,
     selected_model_id: String,
     cfg_sync_version: u64,
@@ -363,6 +365,7 @@ pub struct VoiceInputGui {
     shared: Arc<Mutex<SharedUiState>>,
     cmd_tx: Sender<WorkerCmd>,
     hotkey_hook: Option<GlobalHotkeyHook>,
+    tray_icon: Option<TrayIcon>,
     live_rms: Arc<std::sync::atomic::AtomicU32>,
     waveform: Arc<Mutex<std::collections::VecDeque<f32>>>,
     mic_devices: Vec<(u32, String)>,
@@ -431,6 +434,7 @@ impl VoiceInputGui {
             vad_enabled: cfg.vad_enabled,
             auto_paste: cfg.auto_paste,
             show_hud: cfg.show_hud,
+            minimize_to_tray: cfg.minimize_to_tray,
             auto_stop_silence_ms: cfg.auto_stop_silence_ms,
             selected_model_id: cfg.selected_model_id.clone(),
             cfg_sync_version: 0,
@@ -449,6 +453,49 @@ impl VoiceInputGui {
         .ok();
 
         let shutting_down = Arc::new(AtomicBool::new(false));
+
+        let (tray_tx, tray_rx) = mpsc::channel::<TrayEvent>();
+        let ctx_tray = ctx.clone();
+        let tray_icon = TrayIcon::start(
+            cfg.minimize_to_tray,
+            tray_tx,
+            Some(Arc::new(move || ctx_tray.request_repaint())),
+        )
+        .ok();
+        {
+            let cmd_tx_tr = cmd_tx.clone();
+            let stop_tr = Arc::clone(&shutting_down);
+            let ctx_tr = ctx.clone();
+            thread::Builder::new()
+                .name("TrayForwarder".into())
+                .spawn(move || {
+                    while !stop_tr.load(Ordering::Relaxed) {
+                        match tray_rx.recv_timeout(Duration::from_millis(200)) {
+                            Ok(TrayEvent::Show) => {
+                                ctx_tr.request_repaint();
+                            }
+                            Ok(TrayEvent::ToggleRecord) => {
+                                let _ = cmd_tx_tr.send(WorkerCmd::ToggleRecord);
+                            }
+                            Ok(TrayEvent::UnloadModel) => {
+                                let _ = cmd_tx_tr.send(WorkerCmd::UnloadModel);
+                            }
+                            Ok(TrayEvent::Exit) => {
+                                if let Some(h) = win32_io::find_self_main_hwnd() {
+                                    win32_io::post_close_window(h);
+                                } else {
+                                    ctx_tr.send_viewport_cmd(egui::ViewportCommand::Close);
+                                    ctx_tr.request_repaint();
+                                }
+                                break;
+                            }
+                            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                        }
+                    }
+                })
+                .ok();
+        }
 
         {
             let cmd_tx_hk = cmd_tx.clone();
@@ -520,6 +567,7 @@ impl VoiceInputGui {
             shared,
             cmd_tx,
             hotkey_hook,
+            tray_icon,
             live_rms,
             waveform,
             mic_devices,
@@ -549,6 +597,9 @@ impl VoiceInputGui {
         let _ = config::save_config(&self.config_path, &self.cfg);
         if let Some(hook) = &self.hotkey_hook {
             hook.set_config(&self.cfg.hotkey, &self.cfg.input_mode, self.cfg.swallow_hotkey);
+        }
+        if let Some(tray) = &self.tray_icon {
+            tray.set_minimize_to_tray(self.cfg.minimize_to_tray);
         }
         let _ = self.cmd_tx.send(WorkerCmd::UpdateConfig(self.cfg.clone()));
     }
@@ -855,7 +906,7 @@ impl VoiceInputGui {
         ui.columns(2, |cols| {
             // Left card: Hotkey & Input mode
             card_frame(&mut cols[0], |ui| {
-                ui.set_min_height(152.0);
+                ui.set_min_height(168.0);
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new("ショートカット & 入力方式").font(bold_font(14.5)).color(TEXT_PRIMARY));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -919,13 +970,14 @@ impl VoiceInputGui {
 
             // Right card: Behavior options
             card_frame(&mut cols[1], |ui| {
-                ui.set_min_height(152.0);
+                ui.set_min_height(168.0);
                 ui.label(egui::RichText::new("動作オプション").font(bold_font(14.5)).color(TEXT_PRIMARY));
                 ui.add_space(6.0);
                 ui.columns(2, |c| {
                     changed |= c[0].checkbox(&mut self.cfg.show_hud, "フローティング HUD").changed();
                     changed |= c[0].checkbox(&mut self.cfg.auto_paste, "自動貼り付け (Ctrl+V)").changed();
                     changed |= c[0].checkbox(&mut self.cfg.sound_effects, "効果音").changed();
+                    changed |= c[0].checkbox(&mut self.cfg.minimize_to_tray, "最小化時にトレイ収納").changed();
                     changed |= c[1].checkbox(&mut self.cfg.swallow_hotkey, "他アプリへキー横取り").changed();
                     changed |= c[1].checkbox(&mut self.cfg.restore_clipboard, "クリップボード復元").changed();
                     changed |= c[1].checkbox(&mut self.cfg.vad_enabled, "Silero VAD 有効").changed();
@@ -1564,6 +1616,7 @@ impl eframe::App for VoiceInputGui {
                 vad_enabled: false,
                 auto_paste: false,
                 show_hud: false,
+                minimize_to_tray: true,
                 auto_stop_silence_ms: 0,
                 selected_model_id: String::new(),
                 cfg_sync_version: 0,
@@ -1573,6 +1626,13 @@ impl eframe::App for VoiceInputGui {
         if snap.cfg_sync_version > self.seen_cfg_sync {
             self.seen_cfg_sync = snap.cfg_sync_version;
             self.cfg = config::load_or_create_config(&self.config_path);
+            if let Some(tray) = &self.tray_icon {
+                tray.set_minimize_to_tray(self.cfg.minimize_to_tray);
+            }
+        }
+        if let Some(tray) = &self.tray_icon {
+            let (st_label, _) = status_display(&snap.status);
+            tray.set_tooltip(&format!("CodeVoiceInput — {st_label}"));
         }
         if snap.vocab_sync_version > self.seen_vocab_sync {
             self.seen_vocab_sync = snap.vocab_sync_version;
@@ -1614,6 +1674,9 @@ impl eframe::App for VoiceInputGui {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.shutting_down.store(true, Ordering::Relaxed);
+        if let Some(tray) = &mut self.tray_icon {
+            tray.stop();
+        }
         if let Some(hook) = &mut self.hotkey_hook {
             hook.stop();
         }
@@ -1666,6 +1729,9 @@ fn apply_config_patch(cfg: &mut AppConfig, patch: &serde_json::Value) -> Result<
     }
     if let Some(v) = obj.get("show_hud").and_then(|v| v.as_bool()) {
         cfg.show_hud = v;
+    }
+    if let Some(v) = obj.get("minimize_to_tray").and_then(|v| v.as_bool()) {
+        cfg.minimize_to_tray = v;
     }
     if let Some(v) = obj.get("auto_stop_silence_ms").and_then(|v| v.as_u64()) {
         cfg.auto_stop_silence_ms = v;
@@ -1755,6 +1821,7 @@ fn worker_loop(
                     "vad_enabled": st.vad_enabled,
                     "auto_paste": st.auto_paste,
                     "show_hud": st.show_hud,
+                    "minimize_to_tray": st.minimize_to_tray,
                     "auto_stop_silence_ms": st.auto_stop_silence_ms,
                     "selected_model_id": st.selected_model_id,
                 }))
@@ -2259,6 +2326,7 @@ fn worker_loop(
                     st.vad_enabled = cfg.vad_enabled;
                     st.auto_paste = cfg.auto_paste;
                     st.show_hud = cfg.show_hud;
+                    st.minimize_to_tray = cfg.minimize_to_tray;
                     st.auto_stop_silence_ms = cfg.auto_stop_silence_ms;
                     st.selected_model_id = cfg.selected_model_id.clone();
                 }

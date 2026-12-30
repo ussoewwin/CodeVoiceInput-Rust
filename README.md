@@ -30,7 +30,7 @@ Powered by **speech.cpp v0.19.0** (`speech.dll` C ABI) with a bundled **CUDA Fla
 | **Left Sidebar** | Navigation & System Status | Switches between **メイン (Main)**, **モデル・GPU (Model & GPU)**, **辞書・誤変換 (Vocabulary)**, and **履歴・ログ (History)**. The pinned bottom status card displays the active state badge (`待機中` / `録音中` / `変換中`), loaded model (`Qwen3-ASR 1.7B (Q8_0)`), backend (`CUDA0 · FlashAttention`), Silero VAD v6.2 state, and the one-click **VRAM 解放 (Release VRAM)** button. |
 | **Top Right** | Voice Input Monitor | Shows the active hotkey gesture hint badge, the auto-detected target window title (`入力先`), a live **48-bar mirrored waveform visualizer** with monospace `RMS` readout, and the manual **録音開始 / 録音停止・入力** toggle button. |
 | **Middle Left** | Shortcut & Input Mode | Selects the global hotkey (`Left Ctrl`, `Right Ctrl`, `Ctrl+Shift+Space`, `Alt+Space`, `F9`), places the **左利き (Left-handed)** checkbox at the top-right to switch the control key between `Left Ctrl` and `Right Ctrl`, and toggles input mode (**Toggle (ハンズフリー)** or **Push-to-Talk (長押し)**). |
-| **Middle Right** | Behavior Options | Toggles floating HUD overlay, key swallowing, automatic `Ctrl+V` paste, clipboard restore, sound effects, Silero VAD v6.2, and Toggle silence auto-stop timeout (`0 ms` = manual stop). |
+| **Middle Right** | Behavior Options | Toggles floating HUD overlay, key swallowing, automatic `Ctrl+V` paste, clipboard restore, sound effects, Silero VAD v6.2, **最小化時にトレイ収納 (Minimize to Tray)**, and Toggle silence auto-stop timeout (`0 ms` = manual stop). |
 | **Bottom** | Latest Recognition Result | Displays the transcribed and post-processed text (with `RAW:` diff when dictionary rules modified the output), timing/VAD/hint badges, and action buttons for **入力先へ再貼り付け (Ctrl+V)**, **コピー (Copy)**, and **フォルダを開く (Open Folder)**. |
 
 ---
@@ -47,7 +47,7 @@ Powered by **speech.cpp v0.19.0** (`speech.dll` C ABI) with a bundled **CUDA Fla
 - **Direct Auto-Paste Into Any App**:
   - Tracks the last external foreground window (`target_hwnd`) and restores focus before sending stepped `SendInput` `Ctrl+V` with hardware scan codes (`MapVirtualKeyW`), ensuring reliable input into Electron / Chromium / WebView2 chat boxes and native editors.
   - Preserves and restores clipboard text after paste (configurable delay, default `450 ms`).
-- **Always-On-Top Floating HUD**: Lightweight Win32 GDI rounded overlay (`WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_LAYERED`) shows live recording duration, RMS level meter, GPU transcription state, and completion preview without ever stealing keyboard focus.
+- **Always-On-Top Floating HUD & System Tray**: Lightweight Win32 GDI rounded overlay (`WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_LAYERED`) shows live recording duration, RMS level meter, GPU transcription state, and completion preview without ever stealing keyboard focus. Minimizing the window hides it cleanly to the bottom-right Windows system tray (with left-click restore and right-click menu: Show / Toggle Record / Release VRAM / Exit).
 - **Neural Silero VAD v6.2 (CPU, 0 MB VRAM)**: Detects active speech segments via `speech_detect` before ASR inference to filter out silence, keyboard clicks, and ambient noise.
 - **Technical Vocabulary & Deterministic Post-Processing**:
   - Dynamic `prompt` injection for LLM-based ASR (`Qwen3-ASR 1.7B` / `0.6B`) and direct decoder score boosting (`keywords` / `keywords_alpha` / `keywords_guard`) for `Haas-ASR JA v1.0`.
@@ -207,6 +207,7 @@ copy target\release\code-voice-input-mcp.exe .\code-voice-input-mcp.exe
 | `src/audio_in.rs` | Native `winmm.dll` 16 kHz mono PCM capture (`CALLBACK_EVENT`), live RMS/waveform, silence trimming |
 | `src/win32_io.rs` | Pure Win32 FFI: `WH_KEYBOARD_LL` hook (combo-safe `Left Ctrl` / `Right Ctrl`), target focus tracking, stepped `SendInput` `Ctrl+V`, UTF-16 clipboard |
 | `src/hud.rs` | Always-on-top, non-focus-stealing Win32 GDI floating status pill |
+| `src/tray.rs` | Pure Win32 notification-area system tray icon (`Shell_NotifyIconW`) with minimize-to-tray & context menu |
 | `src/vocab.rs` | Hot-reloading vocabulary manager, directory scanner, literal/regex post-processing, prompt-echo guard |
 | `src/config.rs` | JSON configuration schema with forward-compatible defaults |
 

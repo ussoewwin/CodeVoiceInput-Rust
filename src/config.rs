@@ -37,6 +37,8 @@ pub struct AppConfig {
     pub sound_effects: bool,
     #[serde(default = "default_true")]
     pub show_hud: bool,
+    #[serde(default = "default_true")]
+    pub minimize_to_tray: bool,
     #[serde(default = "default_auto_stop_ms")]
     pub auto_stop_silence_ms: u64,
     #[serde(default = "default_max_record_seconds")]
@@ -74,6 +76,7 @@ impl Default for AppConfig {
             restore_clipboard_delay_ms: 450,
             sound_effects: true,
             show_hud: true,
+            minimize_to_tray: true,
             auto_stop_silence_ms: 0,
             max_record_seconds: 90,
             selected_model_id: DEFAULT_MODEL_ID.to_string(),

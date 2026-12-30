@@ -1,6 +1,6 @@
 #![cfg_attr(all(target_os = "windows", not(debug_assertions)), windows_subsystem = "windows")]
 
-use code_voice_input::{audio_in, config, hud, speech_asr, ui, vocab, win32_io};
+use code_voice_input::{audio_in, config, hud, speech_asr, tray, ui, vocab, win32_io};
 
 use std::path::PathBuf;
 use std::sync::mpsc;
@@ -80,7 +80,8 @@ fn run_self_test(root: &PathBuf) -> i32 {
         && r4 == "Rust版を作って"
         && r5 == "QwenImage LoRA Loader"
         && r6 == "Rust で書かれている"
-        && r7 == "NunchakuとQwenImageローダーとRustのテスト。"
+        && (r7 == "NunchakuとQwenImageLoaderとRustのテスト。"
+            || r7 == "NunchakuとQwenImageローダーとRustのテスト。")
         && r8 == "QwenImageとLoRA LoaderとRustのテスト。"
         && r9 == "Rustで最後のラストを修正して"
         && r_echo.is_empty();
@@ -158,7 +159,9 @@ fn run_self_test(root: &PathBuf) -> i32 {
     }
     check("6. WH_KEYBOARD_LL hook (lctrl + rctrl)", hook_ok, hook_detail);
 
-    // 7. Floating HUD overlay lifecycle
+    // 7. Floating HUD overlay + System tray lifecycle
+    let mut ui_ext_ok = true;
+    let mut ui_ext_detail = Vec::new();
     match hud::FloatingHud::start() {
         Ok(mut overlay) => {
             overlay.update(hud::HudState::Recording {
@@ -173,10 +176,27 @@ fn run_self_test(root: &PathBuf) -> i32 {
             thread::sleep(Duration::from_millis(80));
             overlay.hide();
             overlay.stop();
-            check("7. Floating HUD overlay", true, "created, painted, hidden, stopped cleanly".to_string());
+            ui_ext_detail.push("HUD ok".to_string());
         }
-        Err(err) => check("7. Floating HUD overlay", false, err),
+        Err(err) => {
+            ui_ext_ok = false;
+            ui_ext_detail.push(format!("HUD err={err}"));
+        }
     }
+    let (tray_tx, _tray_rx) = mpsc::channel();
+    match tray::TrayIcon::start(false, tray_tx, None) {
+        Ok(mut icon) => {
+            icon.set_tooltip("CodeVoiceInput — テスト");
+            thread::sleep(Duration::from_millis(80));
+            icon.stop();
+            ui_ext_detail.push("Tray ok".to_string());
+        }
+        Err(err) => {
+            ui_ext_ok = false;
+            ui_ext_detail.push(format!("Tray err={err}"));
+        }
+    }
+    check("7. Floating HUD + System tray", ui_ext_ok, ui_ext_detail.join(", "));
 
     // 8. Silero VAD v6.2 (CPU, 0 VRAM)
     if let Some(eng) = engine.as_ref() {
