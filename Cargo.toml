@@ -1,0 +1,16 @@
+[package]
+name = "code-voice-input"
+version = "1.0.0"
+edition = "2021"
+description = "Native Rust GUI resident programming voice input powered by speech.cpp CUDA Flash Attention"
+license = "MIT"
+
+[dependencies]
+eframe = { version = "0.38.1", default-features = false, features = ["clipboard", "default_fonts", "glow"] }
+libloading = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+regex = "1"
+
+[profile.release]
+opt-level = 2

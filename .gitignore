@@ -1,0 +1,11 @@
+/target/
+/models/
+*.gguf
+*.partial
+/config.json
+/vocab.json
+/history.log
+*.log
+*.tmp
+反省文/
+scratch/

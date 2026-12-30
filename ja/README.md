@@ -1,0 +1,127 @@
+# CodeVoiceInput-Rust
+
+<table align="center">
+  <tr>
+    <td align="center" bgcolor="#e5e7eb" width="88" height="36"><a href="../README.md"><font color="#4b5563"><b>EN</b></font></a></td>
+    <td align="center" bgcolor="#3478ca" width="88" height="36"><font color="#ffffff"><b>日本語</b></font></td>
+  </tr>
+</table>
+
+Python 依存ゼロ・100% ネイティブ **Rust** (`eframe`/`egui`) で動作する、プログラミング・技術文書・ローカル AI 開発向けの Windows 常駐音声入力ツールです。
+
+推論エンジンには **speech.cpp v0.19.0**（`speech.dll` C ABI）を採用し、**CUDA FlashAttention ランタイム**（`runtime/speech-cuda/`、`GGML_CUDA_FA=ON`、`BF16` / `MMQ-Q8`、Vulkan/CPU 自動フォールバック）、**Silero VAD v6.2**（CPU・VRAM 消費 0）、OS レベルのホットキーフック（`WH_KEYBOARD_LL`）、ホットリロード対応の技術用語辞書を備えています。
+
+---
+
+## 主な特徴
+
+- **完全ネイティブ Rust（Python 不要）**: `speech.cpp`（Vulkan/CPU・CUDA）ランタイムと日本語フォント `Zen Maru Gothic` を同梱し、単一アプリとして完結します。
+- **CUDA FlashAttention 高速推論**: NVIDIA GPU + CUDA 13 ランタイム DLL 環境では `runtime/speech-cuda/`（`CUDA0`、`GGML_CUDA_CUBLAS_COMPUTE_TYPE=bf16`、`GGML_CUDA_MMQ_PREC=q8`）を自動選択。非 NVIDIA 環境では `runtime/speech/`（Vulkan/CPU）へ自動フォールバックします。
+- **ショートカット競合なしの `Left Ctrl` ハンズフリー操作**:
+  - **`Left Ctrl` を約 0.22 秒単独長押し**すると録音開始（すぐ手を離して普通に話せます）。
+  - 話し終わったら **`Left Ctrl` を 1 回軽く押す**と録音停止・GPU 変換・自動貼り付け。
+  - `Ctrl+C` / `Ctrl+V` / `Ctrl+Z` / `Ctrl+A` / `Ctrl+S` などの同時押しショートカットはそのままネイティブ動作します。
+  - `Right Ctrl` 乗っ取り、`Alt+Space` 乗っ取り、`Ctrl+Shift+Space`、`F9`、および Push-to-Talk（ずっと長押し）にも切替可能です。
+- **チャット欄・エディタへの直接自動入力**:
+  - 直前にフォーカスしていた外部ウィンドウ（`target_hwnd`）を常時記憶し、GUI 側から停止・再貼り付けしても自動で元のウィンドウへフォーカスを戻します。
+  - ハードウェアスキャンコード（`MapVirtualKeyW`）付きの段階的 `SendInput` `Ctrl+V` により、Electron / Chromium / WebView2 ベースのエディタやチャット欄にも確実に入力できます（クリップボード退避・復元遅延も既定 `450 ms` で調整可能）。
+- **最前面・非フォーカス奪取型フローティング HUD**: Win32 GDI 製の軽量オーバーレイ（`WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_LAYERED`）で、入力フォーカスを奪わずに録音経過時間・音量バー・変換状態・完了プレビューを表示します。
+- **Silero VAD v6.2（CPU・VRAM 0）**: `speech_detect` で人の声の区間だけを抽出してから ASR へ渡すため、無音・打鍵音・環境ノイズによる誤変換を大幅に抑制します。
+- **専門用語ヒント＆決定的置換辞書**:
+  - `Qwen3-ASR` 系では `prompt` 文脈誘導、`Haas-ASR JA v1.0` では `keywords` / `keywords_alpha` / `keywords_guard` による直接スコアブーストに対応。
+  - プロンプトエコー除去ガード、幻覚ブロックリスト、最長一致置換、日本語文字隣接でも機能する ASCII 境界正規表現を搭載。
+  - GUI 上での追加・削除・テストプレビューに加え、`vocab.json` の自動ホットリロードと `config.json` の `auto_scan_dirs` によるリポジトリ名自動スキャンに対応。
+- **ComfyUI 等との GPU 共存**: ヘッダーの **「VRAM 解放」** ボタンおよび無操作時の自動アンロードタイマーで、いつでも GPU メモリを解放できます。
+
+---
+
+## 対応モデル
+
+モデルは GUI の **「モデル・GPU」** タブからワンクリックでダウンロード・切替できます（`speech.exe pull` による SHA-256 検証付き）。モデル本体は `models/` に保存され、Git 管理対象外です。
+
+| モデル ID | サイズ | 実行経路 | 語彙強化方式 | 特徴 |
+|---|---|---|---|---|
+| `qwen3-asr-1.7b:q8_0` | 2.18 GB | CUDA0 FlashAttention | `prompt` | 既定モデル。日英混じり・技術用語に最高精度 |
+| `qwen3-asr-0.6b:q8_0` | 0.84 GB | CUDA0 FlashAttention | `prompt` | 軽量・高速な日英モデル |
+| `haas-ja-v1.0:q8_0` | 0.66 GB | CPU（VRAM 0・約 53 ms） | `keywords` + `keywords_alpha` + `keywords_guard` | 日本語特化・固有名詞の直接スコアブースト対応 |
+| `reazonspeech-v2:q8_0` | 0.66 GB | CUDA0 / CPU | — | 日本語 FastConformer |
+| `cohere-transcribe-2.0:q8_0` | 2.29 GB | CUDA0 | — | 多言語バッチ認識向け |
+
+### Silero VAD v6.2（任意・推奨）
+
+`silero-vad-309K-v6.2-F32.gguf` を `models/` 配下に配置すると、自動で CPU に常駐（VRAM 0）して有効化されます。
+
+```powershell
+$env:SPEECH_MODEL_DIR = ".\models"
+$env:SPEECH_NO_UPDATE_CHECK = "1"
+.\runtime\speech-cuda\speech.exe pull silero-vad
+```
+
+未配置の場合は内蔵の RMS 無音トリミングで動作します。
+
+---
+
+## クイックスタート
+
+1. 本リポジトリをクローンまたはダウンロードします（ルート直下にビルド済み `code-voice-input.exe` を同梱）。
+2. `start_gui.vbs`（または `code-voice-input.exe`）をダブルクリックして起動します。
+3. 初回のみ **「モデル・GPU」** タブを開き、**`Qwen3-ASR 1.7B (Q8_0)`**（必要に応じて **`Haas-ASR JA v1.0 (Q8_0)`** も）をダウンロードします。
+4. 入力したいチャット欄やエディタをクリックしてカーソルを置きます。
+5. **`Left Ctrl` を少し（約 0.22 秒）長押し**して録音開始（画面下に赤い HUD が表示されたら手を離して OK）。
+6. 話し終わったら **`Left Ctrl` を 1 回軽く押す**と、変換してカーソル位置へ自動入力されます。
+
+> **CUDA 13 ランタイム DLL について**: `cudart64_13.dll`・`cublas64_13.dll`・`cublasLt64_13.dll` はリポジトリに含まれません。NVIDIA GPU 環境では `CUDA_PATH` または `%ProgramFiles%\NVIDIA GPU Computing Toolkit\CUDA\v*\bin\x64` から自動検出されます。
+
+---
+
+## 設定・辞書ファイル
+
+`config.json` と `vocab.json` は初回起動時に自動生成されます（Git 管理対象外）。
+
+- **`config.json`**: ホットキー（`lctrl` / `rctrl` / `ctrl+shift+space` / `alt+space` / `f9`）、入力方式（`toggle` / `push_to_talk`）、HUD 表示、Silero VAD しきい値、`keywords_alpha` / `keywords_guard`、クリップボード復元遅延、無操作時 VRAM 自動解放、`auto_scan_dirs`（リポジトリフォルダを列挙するとフォルダ名をヒントへ自動登録）。
+- **`vocab.json`**: `initial_prompt_terms`、`extra_hotwords`、置換ルール `replacements`、正規表現 `regex_replacements`、幻覚除外 `hallucination_blocklist`。ファイル編集は次の変換から再起動なしで即反映されます。
+- **`history.log`**: UTF-8 認識履歴・処理時間ログ（Git 管理対象外）。
+
+---
+
+## ソースからのビルド
+
+要件: Windows 10/11 x64、Rust（`x86_64-pc-windows-msvc`）
+
+```powershell
+git clone https://github.com/ussoewwin/CodeVoiceInput-Rust.git
+cd CodeVoiceInput-Rust
+cargo build --release
+copy target\release\code-voice-input.exe .\code-voice-input.exe
+```
+
+## CLI 診断コマンド
+
+```powershell
+# speech.cpp バックエンド・FlashAttention・デバイス情報の確認
+.\code-voice-input.exe devices
+
+# 9 項目の自己診断テスト
+.\code-voice-input.exe --self-test
+```
+
+---
+
+## ファイル構成
+
+| ファイル | 役割 |
+|---|---|
+| `src/main.rs` | エントリポイント、単一インスタンス Mutex、`devices`、9 項目 `--self-test` |
+| `src/ui.rs` | `eframe`/`egui` 4 タブ GUI、バックグラウンドワーカー、自動入力・VRAM 管理 |
+| `src/speech_asr.rs` | `speech.dll` C API バインディング、CUDA FlashAttention / CPU / Vulkan ルーティング、Silero VAD v6.2、モデル DL |
+| `src/audio_in.rs` | ネイティブ `winmm.dll` 16kHz モノラル録音（`CALLBACK_EVENT`）、RMS・波形、無音トリミング |
+| `src/win32_io.rs` | 純 Win32 FFI: `WH_KEYBOARD_LL` フック（ショートカット安全な `Left Ctrl`）、入力先フォーカス管理、段階的 `SendInput` `Ctrl+V`、UTF-16 クリップボード |
+| `src/hud.rs` | 最前面・非フォーカス奪取型 Win32 GDI フローティング HUD |
+| `src/vocab.rs` | ホットリロード対応辞書、ディレクトリ自動スキャン、置換・正規表現処理、プロンプトエコーガード |
+| `src/config.rs` | 前方互換デフォルト付き JSON 設定管理 |
+
+---
+
+## ライセンス
+
+[MIT License](../LICENSE) で公開しています。同梱ランタイム・フォント・各モデルのライセンスについては [licenses/THIRD-PARTY-NOTICES.md](../licenses/THIRD-PARTY-NOTICES.md) を参照してください。
