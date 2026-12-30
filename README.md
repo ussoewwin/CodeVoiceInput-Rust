@@ -165,8 +165,8 @@ copy target\release\code-voice-input-mcp.exe .\code-voice-input-mcp.exe
 
 | Tool | Mode | Description |
 |---|---|---|
-| `get_status` | Live / Standalone | Active state, elevation, model, backend, VAD, target window, last result |
-| `list_models` | Standalone | Catalog models, local GGUF status, sizes, capabilities, Silero VAD presence |
+| `get_status` | Live / Standalone | Active state, elevation, model, backend, VAD, active hotkey/options, target window, last result |
+| `list_models` | Standalone / Live | Catalog models, local GGUF status, live `loaded` state & device, sizes, capabilities, Silero VAD presence |
 | `load_model` | Live GUI | Load a downloaded ASR model into the running GUI |
 | `unload_model` | Live GUI | Unload active model to release VRAM |
 | `start_recording` | Live GUI | Start microphone capture |
@@ -175,10 +175,10 @@ copy target\release\code-voice-input-mcp.exe .\code-voice-input-mcp.exe
 | `transcribe_wav` | Standalone | Transcribe a local WAV (16-bit PCM / 32-bit float) with CUDA/CPU + VAD + vocab |
 | `get_config` | Standalone | Read `config.json` |
 | `update_config` | Live / Standalone | Partially patch `config.json` (syncs live GUI + `WH_KEYBOARD_LL` hook) |
-| `get_vocab` | Standalone | Read `vocab.json` |
-| `edit_vocab` | Live / Standalone | Add/remove prompt terms, replacements, or regex rule and hot-reload GUI |
-| `test_vocab` | Standalone | Preview vocabulary post-processing on sample text |
-| `get_history` | Standalone | Return recent lines from `history.log` |
+| `get_vocab` | Standalone | Read `vocab.json` with optional `query` substring filter and section `totals` |
+| `edit_vocab` | Live / Standalone | Batch add/remove prompt terms, hotwords, replacements, validated/upserted `add_regex_rules`, and blocklist entries; force-reloads GUI |
+| `test_vocab` | Standalone | Preview vocabulary post-processing and spoken version normalization on sample text |
+| `get_history` | Standalone | Return recent lines from `history.log` (`only_transcriptions`, `query`, `limit`) |
 | `paste_text` | Live GUI | Paste text into last external window via elevated GUI |
 | `launch_gui` | Standalone | Launch `code-voice-input.exe` with UAC elevation (`runas`) |
 

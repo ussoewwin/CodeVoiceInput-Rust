@@ -147,6 +147,14 @@ struct SharedUiState {
     scanned_repos_count: usize,
     model_paths: BTreeMap<String, String>,
     history: Vec<HistoryEntry>,
+    hotkey: String,
+    left_handed: bool,
+    input_mode: String,
+    vad_enabled: bool,
+    auto_paste: bool,
+    show_hud: bool,
+    auto_stop_silence_ms: u64,
+    selected_model_id: String,
     cfg_sync_version: u64,
     vocab_sync_version: u64,
 }
@@ -417,6 +425,14 @@ impl VoiceInputGui {
             scanned_repos_count: scanned_count,
             model_paths: cfg.model_paths.clone(),
             history: Vec::new(),
+            hotkey: cfg.hotkey.clone(),
+            left_handed: cfg.left_handed,
+            input_mode: cfg.input_mode.clone(),
+            vad_enabled: cfg.vad_enabled,
+            auto_paste: cfg.auto_paste,
+            show_hud: cfg.show_hud,
+            auto_stop_silence_ms: cfg.auto_stop_silence_ms,
+            selected_model_id: cfg.selected_model_id.clone(),
             cfg_sync_version: 0,
             vocab_sync_version: 0,
         }));
@@ -1542,6 +1558,14 @@ impl eframe::App for VoiceInputGui {
                 scanned_repos_count: 0,
                 model_paths: BTreeMap::new(),
                 history: Vec::new(),
+                hotkey: String::new(),
+                left_handed: false,
+                input_mode: String::new(),
+                vad_enabled: false,
+                auto_paste: false,
+                show_hud: false,
+                auto_stop_silence_ms: 0,
+                selected_model_id: String::new(),
                 cfg_sync_version: 0,
                 vocab_sync_version: 0,
             });
@@ -1725,6 +1749,14 @@ fn worker_loop(
                     "last_vad_regions": st.last_vad_regions,
                     "last_error": st.last_error,
                     "scanned_repos_count": st.scanned_repos_count,
+                    "hotkey": st.hotkey,
+                    "left_handed": st.left_handed,
+                    "input_mode": st.input_mode,
+                    "vad_enabled": st.vad_enabled,
+                    "auto_paste": st.auto_paste,
+                    "show_hud": st.show_hud,
+                    "auto_stop_silence_ms": st.auto_stop_silence_ms,
+                    "selected_model_id": st.selected_model_id,
                 }))
             }
             "start_recording" => {
@@ -2220,6 +2252,16 @@ fn worker_loop(
             Ok(WorkerCmd::Shutdown) => break,
             Ok(WorkerCmd::UpdateConfig(new_cfg)) => {
                 cfg = new_cfg;
+                if let Ok(mut st) = shared.lock() {
+                    st.hotkey = cfg.hotkey.clone();
+                    st.left_handed = cfg.left_handed;
+                    st.input_mode = cfg.input_mode.clone();
+                    st.vad_enabled = cfg.vad_enabled;
+                    st.auto_paste = cfg.auto_paste;
+                    st.show_hud = cfg.show_hud;
+                    st.auto_stop_silence_ms = cfg.auto_stop_silence_ms;
+                    st.selected_model_id = cfg.selected_model_id.clone();
+                }
                 if !cfg.show_hud {
                     if let Some(h) = &hud {
                         h.hide();
@@ -2551,6 +2593,14 @@ fn worker_loop(
                         }
                         if let Ok(mut st) = shared.lock() {
                             st.scanned_repos_count = vocab.scanned_repos.len();
+                            st.hotkey = cfg.hotkey.clone();
+                            st.left_handed = cfg.left_handed;
+                            st.input_mode = cfg.input_mode.clone();
+                            st.vad_enabled = cfg.vad_enabled;
+                            st.auto_paste = cfg.auto_paste;
+                            st.show_hud = cfg.show_hud;
+                            st.auto_stop_silence_ms = cfg.auto_stop_silence_ms;
+                            st.selected_model_id = cfg.selected_model_id.clone();
                             st.cfg_sync_version = st.cfg_sync_version.wrapping_add(1);
                         }
                         ctx.request_repaint();
@@ -2563,7 +2613,7 @@ fn worker_loop(
                 }
             }
             Ok(WorkerCmd::IpcReloadVocab(reply)) => {
-                let reloaded = vocab.reload_if_changed();
+                let reloaded = vocab.force_reload();
                 if let Ok(mut st) = shared.lock() {
                     st.vocab_sync_version = st.vocab_sync_version.wrapping_add(1);
                 }
@@ -2571,8 +2621,10 @@ fn worker_loop(
                 let _ = reply.send(Ok(serde_json::json!({
                     "reloaded": reloaded,
                     "prompt_terms": vocab.data.initial_prompt_terms.len(),
+                    "extra_hotwords": vocab.data.extra_hotwords.len(),
                     "replacements": vocab.data.replacements.len(),
                     "regex_rules": vocab.data.regex_replacements.len(),
+                    "blocklist": vocab.data.hallucination_blocklist.len(),
                 })));
             }
             Ok(WorkerCmd::IpcPasteText {

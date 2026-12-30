@@ -55,7 +55,7 @@ fn list_tools() -> Vec<Value> {
         ),
         tool_def(
             "list_models",
-            "List all supported ASR models, local GGUF availability, sizes, execution paths, and hint capabilities.",
+            "List all supported ASR models, local GGUF availability, live loaded state (when GUI is running), sizes, execution paths, and hint capabilities.",
             json!({}),
             &[],
         ),
@@ -135,15 +135,20 @@ fn list_tools() -> Vec<Value> {
         ),
         tool_def(
             "get_vocab",
-            "Read current vocab.json terms, replacements, regex rules, and blocklist.",
-            json!({}),
+            "Read current vocab.json terms, replacements, regex rules, and blocklist. Use optional `query` to filter entries without dumping the whole dictionary.",
+            json!({
+                "query": { "type": "string", "description": "Optional case-insensitive substring filter across all vocabulary sections." }
+            }),
             &[],
         ),
         tool_def(
             "edit_vocab",
-            "Add/remove prompt terms, literal replacements, or a regex rule in vocab.json and hot-reload inside the running GUI.",
+            "Batch add/remove prompt terms, extra hotwords, literal replacements, regex rules (validated and upserted by pattern+flags), or blocklist entries in vocab.json and force-reload inside the running GUI.",
             json!({
                 "add_prompt_terms": { "type": "array", "items": { "type": "string" } },
+                "remove_prompt_terms": { "type": "array", "items": { "type": "string" } },
+                "add_extra_hotwords": { "type": "array", "items": { "type": "string" } },
+                "remove_extra_hotwords": { "type": "array", "items": { "type": "string" } },
                 "add_replacements": { "type": "object", "additionalProperties": { "type": "string" } },
                 "remove_replacements": { "type": "array", "items": { "type": "string" } },
                 "add_regex_rule": {
@@ -154,13 +159,28 @@ fn list_tools() -> Vec<Value> {
                         "flags": { "type": "string" }
                     },
                     "required": ["pattern", "replacement"]
-                }
+                },
+                "add_regex_rules": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "pattern": { "type": "string" },
+                            "replacement": { "type": "string" },
+                            "flags": { "type": "string" }
+                        },
+                        "required": ["pattern", "replacement"]
+                    }
+                },
+                "remove_regex_patterns": { "type": "array", "items": { "type": "string" } },
+                "add_blocklist": { "type": "array", "items": { "type": "string" } },
+                "remove_blocklist": { "type": "array", "items": { "type": "string" } }
             }),
             &[],
         ),
         tool_def(
             "test_vocab",
-            "Preview how the current vocabulary rules post-process an input string.",
+            "Preview how the current vocabulary rules and spoken version normalizer post-process an input string.",
             json!({
                 "text": { "type": "string", "description": "Sample raw ASR text to test." }
             }),
@@ -168,9 +188,11 @@ fn list_tools() -> Vec<Value> {
         ),
         tool_def(
             "get_history",
-            "Read the most recent lines from history.log.",
+            "Read recent lines from history.log with optional filtering.",
             json!({
-                "limit": { "type": "integer", "description": "Maximum number of trailing lines to return (default: 20, max: 200)." }
+                "limit": { "type": "integer", "description": "Maximum number of trailing lines to return (default: 20, max: 200)." },
+                "only_transcriptions": { "type": "boolean", "description": "When true, return only OK (...) transcription lines." },
+                "query": { "type": "string", "description": "Optional case-insensitive substring filter." }
             }),
             &[],
         ),
@@ -294,10 +316,22 @@ fn call_tool(root: &Path, name: &str, args: &Value) -> Result<Value, String> {
         "list_models" => {
             let cfg = config::load_or_create_config(&root.join("config.json"));
             let models_dir = root.join("models");
+            let live = ipc::send_request(root, "get_status", json!({}), Duration::from_secs(2)).ok();
+            let active_id = live
+                .as_ref()
+                .and_then(|v| v.get("active_model_id"))
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+            let active_device = live
+                .as_ref()
+                .and_then(|v| v.get("active_device"))
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
             let items: Vec<Value> = MODEL_CATALOG
                 .iter()
                 .map(|m| {
                     let file = speech_asr::resolve_model_file(&models_dir, m, &cfg.model_paths);
+                    let is_loaded = active_id.as_deref() == Some(m.id);
                     json!({
                         "id": m.id,
                         "label": m.label,
@@ -309,10 +343,15 @@ fn call_tool(root: &Path, name: &str, args: &Value) -> Result<Value, String> {
                         "downloaded": file.is_some(),
                         "path": file.map(|p| p.to_string_lossy().to_string()),
                         "selected": cfg.selected_model_id == m.id,
+                        "loaded": is_loaded,
+                        "active_device": if is_loaded { active_device.clone() } else { None },
                     })
                 })
                 .collect();
             Ok(json!({
+                "gui_running": live.is_some(),
+                "active_model_id": active_id,
+                "active_device": active_device,
                 "models": items,
                 "silero_vad_present": speech_asr::find_vad_file(&models_dir).is_some(),
             }))
@@ -430,9 +469,107 @@ fn call_tool(root: &Path, name: &str, args: &Value) -> Result<Value, String> {
         },
         "get_vocab" => {
             let mgr = VocabManager::load_or_create(&root.join("vocab.json"), false, &[]);
-            serde_json::to_value(&mgr.data).map_err(|e| format!("failed to serialize vocab: {e}"))
+            let totals = json!({
+                "prompt_terms": mgr.data.initial_prompt_terms.len(),
+                "extra_hotwords": mgr.data.extra_hotwords.len(),
+                "replacements": mgr.data.replacements.len(),
+                "regex_rules": mgr.data.regex_replacements.len(),
+                "blocklist": mgr.data.hallucination_blocklist.len(),
+            });
+            if let Some(q) = args.get("query").and_then(|v| v.as_str()).map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty()) {
+                let prompt_terms: Vec<&String> = mgr
+                    .data
+                    .initial_prompt_terms
+                    .iter()
+                    .filter(|t| t.to_ascii_lowercase().contains(&q))
+                    .collect();
+                let extra_hotwords: Vec<&String> = mgr
+                    .data
+                    .extra_hotwords
+                    .iter()
+                    .filter(|t| t.to_ascii_lowercase().contains(&q))
+                    .collect();
+                let mut replacements = Map::new();
+                for (k, v) in &mgr.data.replacements {
+                    if k.to_ascii_lowercase().contains(&q) || v.to_ascii_lowercase().contains(&q) {
+                        replacements.insert(k.clone(), json!(v));
+                    }
+                }
+                let regex_replacements: Vec<Value> = mgr
+                    .data
+                    .regex_replacements
+                    .iter()
+                    .filter(|r| {
+                        r.pattern.to_ascii_lowercase().contains(&q)
+                            || r.replacement.to_ascii_lowercase().contains(&q)
+                    })
+                    .filter_map(|r| serde_json::to_value(r).ok())
+                    .collect();
+                let hallucination_blocklist: Vec<&String> = mgr
+                    .data
+                    .hallucination_blocklist
+                    .iter()
+                    .filter(|t| t.to_ascii_lowercase().contains(&q))
+                    .collect();
+                Ok(json!({
+                    "query": q,
+                    "totals": totals,
+                    "initial_prompt_terms": prompt_terms,
+                    "extra_hotwords": extra_hotwords,
+                    "replacements": replacements,
+                    "regex_replacements": regex_replacements,
+                    "hallucination_blocklist": hallucination_blocklist,
+                }))
+            } else {
+                let mut val = serde_json::to_value(&mgr.data).map_err(|e| format!("failed to serialize vocab: {e}"))?;
+                if let Some(obj) = val.as_object_mut() {
+                    obj.insert("totals".to_string(), totals);
+                }
+                Ok(val)
+            }
         }
         "edit_vocab" => {
+            // Collect & validate all regex rules BEFORE mutating or saving vocab.json.
+            let mut pending_rules: Vec<RegexRule> = Vec::new();
+            let parse_rule = |rule: &Map<String, Value>| -> Result<RegexRule, String> {
+                let pattern = rule
+                    .get("pattern")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "regex rule missing pattern".to_string())?
+                    .to_string();
+                let replacement = rule
+                    .get("replacement")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "regex rule missing replacement".to_string())?
+                    .to_string();
+                let flags = rule
+                    .get("flags")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let ci = flags.to_ascii_lowercase().contains('i');
+                regex::RegexBuilder::new(&pattern)
+                    .case_insensitive(ci)
+                    .build()
+                    .map_err(|e| format!("invalid regex pattern {pattern:?}: {e}"))?;
+                Ok(RegexRule {
+                    pattern,
+                    replacement,
+                    flags,
+                })
+            };
+            if let Some(rule) = args.get("add_regex_rule").and_then(|v| v.as_object()) {
+                pending_rules.push(parse_rule(rule)?);
+            }
+            if let Some(arr) = args.get("add_regex_rules").and_then(|v| v.as_array()) {
+                for item in arr {
+                    let obj = item
+                        .as_object()
+                        .ok_or_else(|| "each item in add_regex_rules must be an object".to_string())?;
+                    pending_rules.push(parse_rule(obj)?);
+                }
+            }
+
             let path = root.join("vocab.json");
             let mut mgr = VocabManager::load_or_create(&path, false, &[]);
             if let Some(arr) = args.get("add_prompt_terms").and_then(|v| v.as_array()) {
@@ -442,6 +579,22 @@ fn call_tool(root: &Path, name: &str, args: &Value) -> Result<Value, String> {
                         mgr.data.initial_prompt_terms.push(t.to_string());
                     }
                 }
+            }
+            if let Some(arr) = args.get("remove_prompt_terms").and_then(|v| v.as_array()) {
+                let rem: Vec<String> = arr.iter().filter_map(|x| x.as_str().map(|s| s.trim().to_string())).collect();
+                mgr.data.initial_prompt_terms.retain(|e| !rem.contains(e));
+            }
+            if let Some(arr) = args.get("add_extra_hotwords").and_then(|v| v.as_array()) {
+                for item in arr.iter().filter_map(|x| x.as_str()) {
+                    let t = item.trim();
+                    if !t.is_empty() && !mgr.data.extra_hotwords.iter().any(|e| e == t) {
+                        mgr.data.extra_hotwords.push(t.to_string());
+                    }
+                }
+            }
+            if let Some(arr) = args.get("remove_extra_hotwords").and_then(|v| v.as_array()) {
+                let rem: Vec<String> = arr.iter().filter_map(|x| x.as_str().map(|s| s.trim().to_string())).collect();
+                mgr.data.extra_hotwords.retain(|e| !rem.contains(e));
             }
             if let Some(map) = args.get("add_replacements").and_then(|v| v.as_object()) {
                 for (k, v) in map {
@@ -455,26 +608,36 @@ fn call_tool(root: &Path, name: &str, args: &Value) -> Result<Value, String> {
                     mgr.data.replacements.remove(item);
                 }
             }
-            if let Some(rule) = args.get("add_regex_rule").and_then(|v| v.as_object()) {
-                let pattern = rule
-                    .get("pattern")
-                    .and_then(|v| v.as_str())
-                    .ok_or_else(|| "add_regex_rule missing pattern".to_string())?;
-                let replacement = rule
-                    .get("replacement")
-                    .and_then(|v| v.as_str())
-                    .ok_or_else(|| "add_regex_rule missing replacement".to_string())?;
-                let flags = rule
-                    .get("flags")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_string();
-                mgr.data.regex_replacements.push(RegexRule {
-                    pattern: pattern.to_string(),
-                    replacement: replacement.to_string(),
-                    flags,
-                });
+            if let Some(arr) = args.get("remove_regex_patterns").and_then(|v| v.as_array()) {
+                let rem: Vec<String> = arr.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect();
+                mgr.data.regex_replacements.retain(|r| !rem.contains(&r.pattern));
             }
+            // Upsert regex rules by (pattern, flags) to prevent duplicates.
+            for new_rule in pending_rules {
+                if let Some(existing) = mgr
+                    .data
+                    .regex_replacements
+                    .iter_mut()
+                    .find(|r| r.pattern == new_rule.pattern && r.flags == new_rule.flags)
+                {
+                    existing.replacement = new_rule.replacement;
+                } else {
+                    mgr.data.regex_replacements.push(new_rule);
+                }
+            }
+            if let Some(arr) = args.get("add_blocklist").and_then(|v| v.as_array()) {
+                for item in arr.iter().filter_map(|x| x.as_str()) {
+                    let t = item.trim();
+                    if !t.is_empty() && !mgr.data.hallucination_blocklist.iter().any(|e| e == t) {
+                        mgr.data.hallucination_blocklist.push(t.to_string());
+                    }
+                }
+            }
+            if let Some(arr) = args.get("remove_blocklist").and_then(|v| v.as_array()) {
+                let rem: Vec<String> = arr.iter().filter_map(|x| x.as_str().map(|s| s.trim().to_string())).collect();
+                mgr.data.hallucination_blocklist.retain(|e| !rem.contains(e));
+            }
+
             mgr.rebuild_cache();
             mgr.save()?;
             let gui_reloaded = ipc::send_request(root, "reload_vocab", json!({}), Duration::from_secs(5))
@@ -484,8 +647,10 @@ fn call_tool(root: &Path, name: &str, args: &Value) -> Result<Value, String> {
                 "saved": true,
                 "gui_reloaded": gui_reloaded,
                 "prompt_terms": mgr.data.initial_prompt_terms.len(),
+                "extra_hotwords": mgr.data.extra_hotwords.len(),
                 "replacements": mgr.data.replacements.len(),
                 "regex_rules": mgr.data.regex_replacements.len(),
+                "blocklist": mgr.data.hallucination_blocklist.len(),
             }))
         }
         "test_vocab" => {
@@ -507,14 +672,39 @@ fn call_tool(root: &Path, name: &str, args: &Value) -> Result<Value, String> {
                 .and_then(|v| v.as_u64())
                 .unwrap_or(20)
                 .clamp(1, 200) as usize;
+            let only_tx = args
+                .get("only_transcriptions")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let query = args
+                .get("query")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_ascii_lowercase())
+                .filter(|s| !s.is_empty());
             let log_path = root.join("history.log");
-            let lines: Vec<String> = fs::read_to_string(&log_path)
+            let all_lines: Vec<String> = fs::read_to_string(&log_path)
                 .map(|s| s.lines().map(|l| l.to_string()).collect())
                 .unwrap_or_default();
-            let start = lines.len().saturating_sub(limit);
+            let filtered: Vec<String> = all_lines
+                .iter()
+                .filter(|l| {
+                    if only_tx && !l.contains("] OK (") {
+                        return false;
+                    }
+                    if let Some(q) = &query {
+                        if !l.to_ascii_lowercase().contains(q) {
+                            return false;
+                        }
+                    }
+                    true
+                })
+                .cloned()
+                .collect();
+            let start = filtered.len().saturating_sub(limit);
             Ok(json!({
-                "total_lines": lines.len(),
-                "lines": lines[start..].to_vec(),
+                "total_lines": all_lines.len(),
+                "matched_lines": filtered.len(),
+                "lines": filtered[start..].to_vec(),
             }))
         }
         "paste_text" => {
@@ -649,8 +839,11 @@ fn run_self_test(root: &Path) -> i32 {
         ("get_status", json!({})),
         ("list_models", json!({})),
         ("get_config", json!({})),
+        ("get_vocab", json!({ "query": "nunchaku" })),
         ("test_vocab", json!({ "text": "縫着とピングとlead meと左聞き" })),
-        ("get_history", json!({ "limit": 5 })),
+        ("test_vocab", json!({ "text": "四点二点一ポストスリー" })),
+        ("test_vocab", json!({ "text": "一点だけ確認" })),
+        ("get_history", json!({ "limit": 5, "only_transcriptions": true })),
     ]
     .into_iter()
     .enumerate()
@@ -667,19 +860,49 @@ fn run_self_test(root: &Path) -> i32 {
         .expect("tool response");
         let is_err = resp["result"]["isError"].as_bool().unwrap_or(true);
         let text = resp["result"]["content"][0]["text"].as_str().unwrap_or("");
-        let extra_ok = if name == "test_vocab" {
+        let extra_ok = if idx == 4 {
             text.contains("Nunchaku") && text.contains("PNG") && text.contains("README") && text.contains("左利き")
+        } else if idx == 5 {
+            text.contains("4.2.1.post3")
+        } else if idx == 6 {
+            text.contains(r#""changed": false"#)
+        } else if name == "get_vocab" {
+            text.contains("totals")
         } else {
             true
         };
         let passed = !is_err && extra_ok;
         println!(
-            "[{}] tools/call {name} :: isError={is_err}, len={}",
+            "[{}] tools/call {name} (#{idx}) :: isError={is_err}, len={}",
             if passed { "PASS" } else { "FAIL" },
             text.len()
         );
         ok &= passed;
     }
+
+    // Invalid regex must be rejected before modifying vocab.json
+    let bad_re = handle_jsonrpc(
+        root,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 99,
+            "method": "tools/call",
+            "params": {
+                "name": "edit_vocab",
+                "arguments": {
+                    "add_regex_rules": [{ "pattern": "([unclosed", "replacement": "x" }]
+                }
+            }
+        }),
+    )
+    .expect("bad regex response");
+    let bad_re_ok = bad_re["result"]["isError"].as_bool().unwrap_or(false)
+        && bad_re["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or("")
+            .contains("invalid regex");
+    println!("[{}] edit_vocab invalid regex rejected :: ok={bad_re_ok}", if bad_re_ok { "PASS" } else { "FAIL" });
+    ok &= bad_re_ok;
 
     if ok {
         println!("\nALL MCP SELF-TEST CHECKS PASSED");

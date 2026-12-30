@@ -166,8 +166,8 @@ copy target\release\code-voice-input-mcp.exe .\code-voice-input-mcp.exe
 
 | ツール | 動作形態 | 説明 |
 |---|---|---|
-| `get_status` | 連携 / 単体 | 稼働状態・管理者権限・モデル・推論経路・VAD・入力先・最新結果を取得 |
-| `list_models` | 単体 | 対応モデル一覧・ローカル取得状況・サイズ・対応機能を一覧表示 |
+| `get_status` | 連携 / 単体 | 稼働状態・管理者権限・モデル・推論経路・VAD・現在のキー／動作設定・入力先・最新結果を取得 |
+| `list_models` | 単体 / 連携 | 対応モデル一覧・ローカル取得状況・稼働中 `loaded` 状態・サイズ・対応機能を一覧表示 |
 | `load_model` | GUI 連携 | ダウンロード済み ASR モデルを GUI へロード |
 | `unload_model` | GUI 連携 | 実行中モデルをアンロードして VRAM 解放 |
 | `start_recording` | GUI 連携 | マイク録音を開始 |
@@ -176,10 +176,10 @@ copy target\release\code-voice-input-mcp.exe .\code-voice-input-mcp.exe
 | `transcribe_wav` | 単体 | ローカル WAV（16bit PCM / 32bit float）を CUDA/CPU + VAD + 辞書で直接変換 |
 | `get_config` | 単体 | `config.json` を読取 |
 | `update_config` | 連携 / 単体 | `config.json` を部分更新（起動中は GUI・ホットキーフックへ即時反映） |
-| `get_vocab` | 単体 | `vocab.json` を読取 |
-| `edit_vocab` | 連携 / 単体 | ヒント語・置換ルール・正規表現を追加／削除し GUI へホットリロード |
-| `test_vocab` | 単体 | 任意テキストに対する辞書後処理結果をプレビュー |
-| `get_history` | 単体 | `history.log` の最新行を取得 |
+| `get_vocab` | 単体 | `vocab.json` を読取（`query` 絞り込み・件数 `totals` 付き） |
+| `edit_vocab` | 連携 / 単体 | ヒント語・hotwords・置換ルール・検証＆重複統合付き `add_regex_rules`・ブロックリストを一括編集し GUI へ強制リロード |
+| `test_vocab` | 単体 | 任意テキストに対する辞書後処理・読み上げバージョン正規化結果をプレビュー |
+| `get_history` | 単体 | `history.log` の最新行を取得（`only_transcriptions` / `query` / `limit` 対応） |
 | `paste_text` | GUI 連携 | 昇格済み GUI 経由で直前の外部ウィンドウへ貼り付け |
 | `launch_gui` | 単体 | `code-voice-input.exe` を UAC 昇格（`runas`）付きで起動 |
 

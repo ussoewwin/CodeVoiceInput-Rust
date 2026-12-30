@@ -231,6 +231,20 @@ impl VocabManager {
         false
     }
 
+    /// Unconditionally reload `vocab.json` from disk (avoids coarse NTFS mtime misses on rapid MCP edits).
+    pub fn force_reload(&mut self) -> bool {
+        let Ok(text) = fs::read_to_string(&self.path) else {
+            return false;
+        };
+        let Ok(data) = serde_json::from_str::<VocabData>(&text) else {
+            return false;
+        };
+        self.data = data;
+        self.last_mtime = fs::metadata(&self.path).and_then(|m| m.modified()).ok();
+        self.rebuild_cache();
+        true
+    }
+
     pub fn update_data(&mut self, data: VocabData) {
         self.data = data;
         self.rebuild_cache();
@@ -397,6 +411,291 @@ impl VocabManager {
         for (re, dst) in &self.compiled_regex {
             text = re.replace_all(&text, dst.as_str()).into_owned();
         }
+        text = normalize_spoken_versions(&text);
         text.trim().to_string()
+    }
+}
+
+fn kanji_digit(ch: char) -> Option<u32> {
+    match ch {
+        '〇' | '零' => Some(0),
+        '一' => Some(1),
+        '二' => Some(2),
+        '三' => Some(3),
+        '四' => Some(4),
+        '五' => Some(5),
+        '六' => Some(6),
+        '七' => Some(7),
+        '八' => Some(8),
+        '九' => Some(9),
+        _ => None,
+    }
+}
+
+/// Parse a spoken unsigned integer at the start of `s`.
+/// Returns `(normalized_digits, bytes_consumed)`.
+fn parse_spoken_uint(s: &str) -> Option<(String, usize)> {
+    // 1. ASCII / full-width decimal digits (preserve leading zeros for e.g. 01 if ASCII)
+    let mut digit_buf = String::new();
+    let mut end = 0usize;
+    for (idx, ch) in s.char_indices() {
+        if ch.is_ascii_digit() {
+            digit_buf.push(ch);
+            end = idx + ch.len_utf8();
+        } else if ('０'..='９').contains(&ch) {
+            let mapped = char::from_u32((ch as u32) - ('０' as u32) + ('0' as u32)).unwrap();
+            digit_buf.push(mapped);
+            end = idx + ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    if !digit_buf.is_empty() {
+        return Some((digit_buf, end));
+    }
+
+    // 2. Named katakana / hiragana numbers (longest-first to avoid prefix collisions)
+    for (word, num) in [
+        ("ファイブ", "5"),
+        ("シックス", "6"),
+        ("フォー", "4"),
+        ("スリー", "3"),
+        ("セブン", "7"),
+        ("エイト", "8"),
+        ("ナイン", "9"),
+        ("キュウ", "9"),
+        ("ゼロ", "0"),
+        ("ぜろ", "0"),
+        ("イチ", "1"),
+        ("サン", "3"),
+        ("ヨン", "4"),
+        ("ロク", "6"),
+        ("ナナ", "7"),
+        ("シチ", "7"),
+        ("ハチ", "8"),
+        ("ワン", "1"),
+        ("ツー", "2"),
+        ("テン", "10"),
+        ("ニ", "2"),
+        ("ゴ", "5"),
+    ] {
+        if s.starts_with(word) {
+            return Some((num.to_string(), word.len()));
+        }
+    }
+
+    // 3. Kanji numbers: compound tens (十..九十九) or digit-by-digit (〇/零/一..九)
+    let mut chars = s.char_indices().peekable();
+    let &(_, first_ch) = chars.peek()?;
+    if first_ch == '十' {
+        let mut consumed = first_ch.len_utf8();
+        chars.next();
+        let mut val = 10u32;
+        if let Some(&(idx, next_ch)) = chars.peek() {
+            if let Some(d) = kanji_digit(next_ch) {
+                if d >= 1 {
+                    val += d;
+                    consumed = idx + next_ch.len_utf8();
+                }
+            }
+        }
+        return Some((val.to_string(), consumed));
+    }
+    if let Some(first_d) = kanji_digit(first_ch) {
+        let mut consumed = first_ch.len_utf8();
+        chars.next();
+        if let Some(&(_, next_ch)) = chars.peek() {
+            if next_ch == '十' && first_d >= 1 {
+                consumed += next_ch.len_utf8();
+                chars.next();
+                let mut val = first_d * 10;
+                if let Some(&(idx2, ones_ch)) = chars.peek() {
+                    if let Some(ones) = kanji_digit(ones_ch) {
+                        if ones >= 1 {
+                            val += ones;
+                            consumed = idx2 + ones_ch.len_utf8();
+                        }
+                    }
+                }
+                return Some((val.to_string(), consumed));
+            }
+        }
+        // Digit-by-digit Kanji sequence (e.g. 一四 -> 14, 一五 -> 15)
+        let mut out = first_d.to_string();
+        while let Some(&(idx, next_ch)) = chars.peek() {
+            if let Some(d) = kanji_digit(next_ch) {
+                out.push_str(&d.to_string());
+                consumed = idx + next_ch.len_utf8();
+                chars.next();
+            } else {
+                break;
+            }
+        }
+        return Some((out, consumed));
+    }
+
+    None
+}
+
+fn consume_dot_sep(s: &str) -> Option<usize> {
+    for sep in ["ドット", "点", "."] {
+        if s.starts_with(sep) {
+            return Some(sep.len());
+        }
+    }
+    None
+}
+
+fn consume_post_suffix(s: &str) -> Option<(String, usize)> {
+    let mut off = 0usize;
+    // Skip optional ASCII spaces before separator/post
+    while let Some(ch) = s[off..].chars().next() {
+        if ch == ' ' || ch == '\t' {
+            off += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    // Optional dot separator (e.g. ".post2" / "点ポストツー")
+    let sep_len = consume_dot_sep(&s[off..]).unwrap_or(0);
+    if sep_len > 0 {
+        off += sep_len;
+        while let Some(ch) = s[off..].chars().next() {
+            if ch == ' ' || ch == '\t' {
+                off += ch.len_utf8();
+            } else {
+                break;
+            }
+        }
+    }
+    // Match "ポスト" or case-insensitive "post"
+    let tail = &s[off..];
+    let kw_len = if tail.starts_with("ポスト") {
+        "ポスト".len()
+    } else if tail
+        .get(..4)
+        .map(|p| p.eq_ignore_ascii_case("post"))
+        .unwrap_or(false)
+    {
+        4
+    } else {
+        return None;
+    };
+    off += kw_len;
+    while let Some(ch) = s[off..].chars().next() {
+        if ch == ' ' || ch == '\t' {
+            off += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    let (num, num_len) = parse_spoken_uint(&s[off..])?;
+    let end = off + num_len;
+    // Guard against matching mid-identifier (e.g. "post2abc")
+    if let Some(next_ch) = s[end..].chars().next() {
+        if next_ch.is_ascii_alphabetic() || next_ch == '_' {
+            return None;
+        }
+    }
+    Some((format!(".post{num}"), end))
+}
+
+fn has_version_prefix(emitted: &str) -> bool {
+    let trimmed = emitted.trim_end_matches(|c: char| c == ' ' || c == '\t');
+    let lower = trimmed.to_ascii_lowercase();
+    for kw in [
+        "バージョン",
+        "version",
+        "pytorch",
+        "python",
+        "windows",
+        "torch",
+        "cuda",
+        "rust",
+        "cu",
+    ] {
+        if lower.ends_with(kw) {
+            return true;
+        }
+    }
+    if lower.ends_with('v') {
+        let before = &lower[..lower.len() - 1];
+        match before.chars().next_back() {
+            None => return true,
+            Some(c) if !c.is_ascii_alphanumeric() && c != '_' => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Normalize Japanese spoken version strings and PEP 440 `.postN` suffixes
+/// (e.g. `一点三点一ポストツー` -> `1.3.1.post2`) while avoiding false positives
+/// on ordinary prose like `一点だけ確認します`.
+pub fn normalize_spoken_versions(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0usize;
+
+    while i < input.len() {
+        let rem = &input[i..];
+        if let Some((first_num, first_len)) = parse_spoken_uint(rem) {
+            let mut pos = first_len;
+            let mut parts = vec![first_num];
+            while let Some(sep_len) = consume_dot_sep(&rem[pos..]) {
+                if let Some((next_num, next_len)) = parse_spoken_uint(&rem[pos + sep_len..]) {
+                    parts.push(next_num);
+                    pos += sep_len + next_len;
+                } else {
+                    break;
+                }
+            }
+            if parts.len() >= 2 {
+                let post = consume_post_suffix(&rem[pos..]);
+                let is_version =
+                    parts.len() >= 3 || post.is_some() || has_version_prefix(&out);
+                if is_version {
+                    out.push_str(&parts.join("."));
+                    if let Some((post_str, post_len)) = post {
+                        out.push_str(&post_str);
+                        pos += post_len;
+                    }
+                    i += pos;
+                    continue;
+                }
+            }
+        }
+
+        let ch = rem.chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_spoken_versions_without_false_positives() {
+        assert_eq!(
+            normalize_spoken_versions(
+                "繰り返し確認するが、現在の一点三点一ポストツーを前提にするならば、このパッチは削除できるんだな。"
+            ),
+            "繰り返し確認するが、現在の1.3.1.post2を前提にするならば、このパッチは削除できるんだな。"
+        );
+        assert_eq!(normalize_spoken_versions("二点十五点零ポストワン"), "2.15.0.post1");
+        assert_eq!(normalize_spoken_versions("二点一五点ゼロポストワン"), "2.15.0.post1");
+        assert_eq!(normalize_spoken_versions("三点十四点十一"), "3.14.11");
+        assert_eq!(normalize_spoken_versions("四点二点一ポストスリー"), "4.2.1.post3");
+        assert_eq!(normalize_spoken_versions("一点ゼロ点一"), "1.0.1");
+        assert_eq!(normalize_spoken_versions("CUDA十三点五とPython三点一四"), "CUDA13.5とPython3.14");
+        assert_eq!(normalize_spoken_versions("1.3.1 post 3と1.3.1ポストツー"), "1.3.1.post3と1.3.1.post2");
+        assert_eq!(
+            normalize_spoken_versions("一点だけ確認します。三点あります。"),
+            "一点だけ確認します。三点あります。"
+        );
+        assert_eq!(normalize_spoken_versions("一点二だけ確認"), "一点二だけ確認");
     }
 }
