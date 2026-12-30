@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="../assets/logo.png" alt="CodeVoiceInput-Rust ロゴ" width="200">
+  <img src="../assets/logo.png" alt="CodeVoiceInput-Rust ロゴ" width="260">
 </p>
 
 <h1 align="center">CodeVoiceInput-Rust</h1>
