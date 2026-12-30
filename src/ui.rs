@@ -343,6 +343,7 @@ pub struct VoiceInputGui {
     toast_until: Option<Instant>,
     shutting_down: Arc<AtomicBool>,
     logo_tex: Option<egui::TextureHandle>,
+    is_elevated: bool,
 }
 
 impl VoiceInputGui {
@@ -459,6 +460,7 @@ impl VoiceInputGui {
         }
 
         let logo_tex = load_logo_texture(&ctx);
+        let is_elevated = win32_io::is_process_elevated();
 
         Self {
             root,
@@ -484,6 +486,7 @@ impl VoiceInputGui {
             toast_until: None,
             shutting_down,
             logo_tex,
+            is_elevated,
         }
     }
 
@@ -610,6 +613,13 @@ impl VoiceInputGui {
                     TEXT_MUTED
                 };
                 ui.label(egui::RichText::new(vad_label).size(11.5).color(vad_col));
+
+                let (elev_label, elev_col) = if self.is_elevated {
+                    ("管理者権限: ON", ACCENT_GREEN)
+                } else {
+                    ("管理者権限: OFF (通常権限)", ACCENT_AMBER)
+                };
+                ui.label(egui::RichText::new(elev_label).size(11.5).color(elev_col));
 
                 ui.add_space(10.0);
                 let w = ui.available_width();
@@ -1567,10 +1577,11 @@ fn worker_loop(
             append_history_log(
                 &log_path,
                 &format!(
-                    "Engine initialized: speech.cpp {} | {} | SileroVAD={}",
+                    "Engine initialized: speech.cpp {} | {} | SileroVAD={} | Elevated={}",
                     e.library_version,
                     e.backend.badge_text(None),
-                    e.has_vad()
+                    e.has_vad(),
+                    win32_io::is_process_elevated()
                 ),
             );
             Some(e)

@@ -74,7 +74,7 @@ Python 依存ゼロ・100% ネイティブ **Rust** (`eframe`/`egui`) で動作�
 | **ネットワーク** | 初回のモデルダウンロード時（`speech.exe pull`）のみ必要。通常利用時は完全オフライン動作 |
 | **ソースビルド時**（任意） | Rust（`x86_64-pc-windows-msvc`）＋ Visual Studio Build Tools（MSVC） |
 
-> **管理者権限（UIPI）について**: Windows では通常権限のプロセスから管理者権限で動作中のウィンドウへ `SendInput`（`Ctrl+V`）やホットキー監視を行うことが制限されます。管理者権限のアプリへ自動入力したい場合は、`code-voice-input.exe` も管理者として実行してください。
+> **管理者権限（UIPI）対応**: `code-voice-input.exe` には Windows UAC の `requireAdministrator` マニフェストが埋め込まれており（`start_gui.vbs` も `runas` で昇格起動）、自動的に管理者権限で起動します。これにより、通常権限・管理者権限を問わずあらゆるアプリに対してホットキー監視と `SendInput`（`Ctrl+V`）自動入力が確実に動作します。
 
 ---
 

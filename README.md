@@ -73,7 +73,7 @@ Powered by **speech.cpp v0.19.0** (`speech.dll` C ABI) with a bundled **CUDA Fla
 | **Network** | Only required for initial model downloads (`speech.exe pull`); fully offline during normal use |
 | **Build from Source** *(optional)* | Rust (`x86_64-pc-windows-msvc`) + Visual Studio Build Tools (MSVC) |
 
-> **Administrator (UIPI) Note**: On Windows, a non-elevated process cannot send `SendInput` keystrokes (`Ctrl+V`) or observe global hotkeys targeting an elevated window. To auto-paste into applications running as Administrator, launch `code-voice-input.exe` as Administrator as well.
+> **Administrator Elevation (UIPI)**: `code-voice-input.exe` embeds a Windows UAC `requireAdministrator` manifest (and `start_gui.vbs` elevates via `runas`), so it launches with Administrator privileges automatically. This allows global hotkeys and `SendInput` (`Ctrl+V`) auto-paste to work reliably in both standard and elevated (Administrator) applications without extra setup.
 
 ---
 

@@ -31,6 +31,7 @@
 - 録音開始・終了のコントロールキーを `Left Ctrl` から `Right Ctrl` へ切り替える **「左利き」** チェックボックス（`config.json` の `left_handed`）を追加し、起動キーピル・UI ガイド・HUD 停止ヒントと自動同期。
 - 代替ホットキー（`Alt+Space`、`Ctrl+Shift+Space`、`F9`）にも対応。
 - 直前にフォーカスしていた外部ウィンドウ（`target_hwnd`）の自動記憶・フォーカス復帰、ハードウェアスキャンコード（`MapVirtualKeyW`）付きの段階的 `SendInput` `Ctrl+V`（Electron / Chromium / WebView2 対応）、UTF-16 クリップボード退避・復元（既定遅延 `450 ms`）を実装。
+- Windows UAC の `requireAdministrator` マニフェスト（`assets/app.manifest` + `build.rs`、`start_gui.vbs` の `runas` 昇格）を内蔵し、標準で管理者権限起動する構成へ対応（通常権限・管理者権限の両アプリに対する UIPI 互換性を確保し、サイドバーのシステム状態カードにも権限状態を表示）。
 
 ### GUI・フローティング HUD・ロゴ
 - 固定幅 `220 px` 左サイドバーとレイヤードダークスタジオテーマ（`eframe 0.38.1` / `egui`）、同梱日本語フォント `Zen Maru Gothic`（`Medium` / `Bold`）を備えた 4 タブ GUI を構築。左サイドバーに **「システム状態」** カードとワンクリック **「VRAM 解放」** ボタン、無操作時自動アンロードタイマーを配置。

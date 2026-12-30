@@ -31,6 +31,7 @@ Initial public release of **CodeVoiceInput-Rust**, a 100% native Rust (`eframe`/
 - Added the **Left-handed (`左利き`)** checkbox (`left_handed` in `config.json`) to switch the recording control key between `Left Ctrl` and `Right Ctrl` with synchronized hotkey pills, UI hints, and floating HUD stop prompts.
 - Supported alternative hotkeys: `Alt+Space`, `Ctrl+Shift+Space`, and `F9`.
 - Added external foreground window tracking (`target_hwnd`), automatic focus restoration when stopping/re-pasting from the GUI, stepped hardware scan-code `SendInput` `Ctrl+V` (`MapVirtualKeyW`) for reliable Electron / Chromium / WebView2 pasting, and configurable UTF-16 clipboard backup and restore (`450 ms` default delay).
+- Embedded a Windows UAC `requireAdministrator` application manifest (`assets/app.manifest` via `build.rs`, plus `runas` elevation in `start_gui.vbs`) so the app launches elevated by default for seamless UIPI compatibility with both standard and Administrator windows, and displays the runtime elevation state in the sidebar status card.
 
 ### GUI, Floating HUD & Branding
 - Designed a 4-tab layered dark studio UI (`eframe 0.38.1` / `egui`) with a fixed `220 px` left sidebar, bundled `Zen Maru Gothic` Japanese fonts (`Medium` / `Bold`), and a `システム状態` status card featuring a one-click **VRAM 解放 (Release VRAM)** button plus idle auto-unload timer.
