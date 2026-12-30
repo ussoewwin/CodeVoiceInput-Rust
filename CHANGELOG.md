@@ -1,0 +1,49 @@
+# Changelog
+
+<table align="center">
+  <tr>
+    <td align="center" bgcolor="#3478ca" width="88" height="36"><font color="#ffffff"><b>EN</b></font></td>
+    <td align="center" bgcolor="#e5e7eb" width="88" height="36"><a href="ja/CHANGELOG.md"><font color="#4b5563"><b>日本語</b></font></a></td>
+  </tr>
+</table>
+
+<p align="center"><a href="README.md">← Back to README</a></p>
+
+All notable changes to **CodeVoiceInput-Rust** are documented in this file.
+
+---
+
+## v1.0.0 — 2026-12-30
+
+Initial public release of **CodeVoiceInput-Rust**, a 100% native Rust (`eframe`/`egui`) Windows desktop voice input tool built for programming, technical writing, and local AI development workflows.
+
+### Core ASR Engine & Runtimes
+- Implemented as a single native Rust application with zero Python runtime dependency.
+- Bundled **speech.cpp v0.19.0** (`speech.dll` C ABI) with two runtimes:
+  - **CUDA FlashAttention runtime** (`runtime/speech-cuda/`, `GGML_CUDA_FA=ON`, `BF16` / `MMQ-Q8`, targeting `sm_120a`) with automatic discovery of system CUDA 13 DLLs (`cublas64_13.dll`, `cudart64_13.dll`).
+  - **Vulkan / CPU fallback runtime** (`runtime/speech/`, SSE4.2 / AVX2 / AVX-512 auto-dispatch).
+- Integrated neural **Silero VAD v6.2** on CPU (`0 MB` VRAM) via `speech_detect` to isolate active speech segments before transcription, with built-in RMS silence trimming fallback.
+- Added catalog support for 5 GGUF models with SHA-256-verified downloads (`speech.exe pull`): `qwen3-asr-1.7b:q8_0` (default), `qwen3-asr-0.6b:q8_0`, `haas-ja-v1.0:q8_0`, `reazonspeech-v2:q8_0`, and `cohere-transcribe-2.0:q8_0`.
+- Enabled automatic CPU routing for `haas-ja-v1.0:q8_0` (`0 MB` VRAM, ~53 ms typical inference).
+
+### Global Hotkeys & Direct Auto-Input
+- Implemented pure Win32 `WH_KEYBOARD_LL` global keyboard hooks with combo-safe **0.22 s hold-to-start / single-tap-to-stop** Toggle behavior and Push-to-Talk mode for both **`Left Ctrl`** and **`Right Ctrl`**, keeping standard shortcuts (`Ctrl+C`, `Ctrl+V`, `Ctrl+Z`, `Ctrl+A`, `Ctrl+S`) fully native.
+- Added the **Left-handed (`左利き`)** checkbox (`left_handed` in `config.json`) to switch the recording control key between `Left Ctrl` and `Right Ctrl` with synchronized hotkey pills, UI hints, and floating HUD stop prompts.
+- Supported alternative hotkeys: `Alt+Space`, `Ctrl+Shift+Space`, and `F9`.
+- Added external foreground window tracking (`target_hwnd`), automatic focus restoration when stopping/re-pasting from the GUI, stepped hardware scan-code `SendInput` `Ctrl+V` (`MapVirtualKeyW`) for reliable Electron / Chromium / WebView2 pasting, and configurable UTF-16 clipboard backup and restore (`450 ms` default delay).
+
+### GUI, Floating HUD & Branding
+- Designed a 4-tab layered dark studio UI (`eframe 0.38.1` / `egui`) with a fixed `220 px` left sidebar, bundled `Zen Maru Gothic` Japanese fonts (`Medium` / `Bold`), and a `システム状態` status card featuring a one-click **VRAM 解放 (Release VRAM)** button plus idle auto-unload timer.
+- Added a **48-bar mirrored live waveform visualizer** with monospace `RMS` readout, active target window indicator, 2-column shortcut and behavior option cards, and an expanding recognition result panel with `RAW:` diff view and quick action buttons.
+- Added an always-on-top, non-focus-stealing Win32 GDI floating HUD (`WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED`) showing live recording duration, RMS level meter, transcription status, and completion preview.
+- Embedded the custom photorealistic tuxedo-rabbit repository logo (`assets/logo-ui.jpg`) at the bottom of the left sidebar and as the `64×64` window/taskbar icon (using `image` crate with the `jpeg` feature).
+
+### Technical Vocabulary & Post-Processing
+- Added dynamic **`prompt`** injection for `Qwen3-ASR` models and direct decoder **`keywords` / `keywords_alpha` / `keywords_guard`** score boosting for `Haas-ASR JA v1.0`.
+- Added a built-in prompt-echo guard, hallucination blocklist, longest-first literal replacements, and ASCII-boundary regex rules compatible with adjacent Japanese text.
+- Added `mtime`-based automatic hot-reload for `vocab.json`, an in-app GUI vocabulary editor with live conversion preview, and optional repository directory scanning (`auto_scan_dirs` in `config.json`).
+
+### CLI Diagnostics & Documentation
+- Added `devices` CLI inspection and a 9-check `--self-test` verification suite covering Win32 `INPUT` layout, CUDA FlashAttention runtime, vocabulary & echo guard, clipboard roundtrip, `winmm.dll` capture & silence trimming, `WH_KEYBOARD_LL` hooks (`lctrl` PTT + `rctrl` Toggle), floating HUD lifecycle, Silero VAD v6.2, and live ASR inference (`qwen3-asr-1.7b:q8_0` + `haas-ja-v1.0:q8_0`).
+- Published under the [MIT License](LICENSE) with third-party notices in [licenses/THIRD-PARTY-NOTICES.md](licenses/THIRD-PARTY-NOTICES.md).
+- Added bilingual EN/JA READMEs (`README.md`, `ja/README.md`) with UI screenshot, panel-by-panel overview, system requirements, and changelogs (`CHANGELOG.md`, `ja/CHANGELOG.md`).

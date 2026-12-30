@@ -1,0 +1,49 @@
+# 変更履歴 (Changelog)
+
+<table align="center">
+  <tr>
+    <td align="center" bgcolor="#e5e7eb" width="88" height="36"><a href="../CHANGELOG.md"><font color="#4b5563"><b>EN</b></font></a></td>
+    <td align="center" bgcolor="#3478ca" width="88" height="36"><font color="#ffffff"><b>日本語</b></font></td>
+  </tr>
+</table>
+
+<p align="center"><a href="README.md">← README に戻る</a></p>
+
+**CodeVoiceInput-Rust** の主な変更点をこのファイルに記録しています。
+
+---
+
+## v1.0.0 — 2026-12-30
+
+プログラミング・技術文書・ローカル AI 開発向けに設計された、Python 依存ゼロ・100% ネイティブ Rust（`eframe`/`egui`）製 Windows 常駐音声入力ツール **CodeVoiceInput-Rust** の初回公開リリースです。
+
+### 推論エンジン・ランタイム
+- Python 不要の単一ネイティブ Rust アプリとして実装。
+- **speech.cpp v0.19.0**（`speech.dll` C ABI）の 2 系統ランタイムを同梱：
+  - **CUDA FlashAttention ランタイム**（`runtime/speech-cuda/`、`GGML_CUDA_FA=ON`、`BF16` / `MMQ-Q8`、`sm_120a` ターゲット）。システム上の CUDA 13 DLL（`cublas64_13.dll` / `cudart64_13.dll`）を自動検出。
+  - **Vulkan / CPU フォールバックランタイム**（`runtime/speech/`、SSE4.2 / AVX2 / AVX-512 自動選択）。
+- CPU 動作・VRAM 消費 `0 MB` の **Silero VAD v6.2**（`speech_detect`）を統合し、音声区間のみを推論へ渡す構成を実装（未配置時は内蔵 RMS 無音トリミングで動作）。
+- `speech.exe pull`（SHA-256 検証付き）による 5 つの GGUF モデルに対応：`qwen3-asr-1.7b:q8_0`（既定）、`qwen3-asr-0.6b:q8_0`、`haas-ja-v1.0:q8_0`、`reazonspeech-v2:q8_0`、`cohere-transcribe-2.0:q8_0`。
+- `haas-ja-v1.0:q8_0` を自動的に CPU ルーティング（VRAM `0 MB`・約 `53 ms` 推論）するよう最適化。
+
+### グローバルホットキー・直接自動入力
+- 純 Win32 `WH_KEYBOARD_LL` フックにより、**`Left Ctrl` / `Right Ctrl`** の両方でショートカット競合なしの **約 0.22 秒単独長押し開始 / 1 回押し停止（Toggle）** および Push-to-Talk モードを実装（`Ctrl+C` / `Ctrl+V` / `Ctrl+Z` / `Ctrl+A` / `Ctrl+S` 等はネイティブ動作）。
+- 録音開始・終了のコントロールキーを `Left Ctrl` から `Right Ctrl` へ切り替える **「左利き」** チェックボックス（`config.json` の `left_handed`）を追加し、起動キーピル・UI ガイド・HUD 停止ヒントと自動同期。
+- 代替ホットキー（`Alt+Space`、`Ctrl+Shift+Space`、`F9`）にも対応。
+- 直前にフォーカスしていた外部ウィンドウ（`target_hwnd`）の自動記憶・フォーカス復帰、ハードウェアスキャンコード（`MapVirtualKeyW`）付きの段階的 `SendInput` `Ctrl+V`（Electron / Chromium / WebView2 対応）、UTF-16 クリップボード退避・復元（既定遅延 `450 ms`）を実装。
+
+### GUI・フローティング HUD・ロゴ
+- 固定幅 `220 px` 左サイドバーとレイヤードダークスタジオテーマ（`eframe 0.38.1` / `egui`）、同梱日本語フォント `Zen Maru Gothic`（`Medium` / `Bold`）を備えた 4 タブ GUI を構築。左サイドバーに **「システム状態」** カードとワンクリック **「VRAM 解放」** ボタン、無操作時自動アンロードタイマーを配置。
+- 48 本ミラー型のリアルタイム波形ビジュアライザー（モノスペース `RMS` 表示）、入力先ウィンドウ名表示、2 カラム構成のショートカット・動作オプションカード、`RAW:` 差分表示・再貼り付け／コピーボタン付きの結果パネルを実装。
+- 最前面・非フォーカス奪取型の Win32 GDI フローティング HUD（`WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED`）により、録音経過時間・音量バー・変換状態・完了プレビューを表示。
+- タキシード姿のリアルフォト・ウサギさんロゴ（`assets/logo-ui.jpg`）を左サイドバー下部および `64×64` ウィンドウ／タスクバーアイコンへ内蔵（`image` クレート `jpeg` feature 利用）。
+
+### 専門用語辞書・後処理
+- `Qwen3-ASR` 系向けの **`prompt`** 文脈注入と、`Haas-ASR JA v1.0` 向けのデコーダ直接スコアブースト（**`keywords` / `keywords_alpha` / `keywords_guard`**）を実装。
+- プロンプトエコー除去ガード、幻覚ブロックリスト、最長一致リテラル置換、日本語文字隣接でも機能する ASCII 境界正規表現を搭載。
+- `vocab.json` の `mtime` 自動ホットリロード、変換プレビュー付き GUI 辞書エディタ、`config.json` の `auto_scan_dirs` によるリポジトリ名自動スキャンに対応。
+
+### CLI 診断・ドキュメント
+- `devices` サブコマンドおよび 9 項目 `--self-test`（Win32 `INPUT` サイズ、CUDA FlashAttention ランタイム、辞書・エコーガード、クリップボード往復、`winmm.dll` 録音・無音トリミング、`WH_KEYBOARD_LL` フック（`lctrl` PTT + `rctrl` Toggle）、HUD ライフサイクル、Silero VAD v6.2、`qwen3-asr-1.7b:q8_0` / `haas-ja-v1.0:q8_0` 実推論）を整備。
+- [MIT License](../LICENSE) で公開し、サードパーティライセンス表記を [licenses/THIRD-PARTY-NOTICES.md](../licenses/THIRD-PARTY-NOTICES.md) に同梱。
+- 日英 README（`README.md` / `ja/README.md`）、画面スクリーンショット解説、動作環境、および日英 Changelog（`CHANGELOG.md` / `ja/CHANGELOG.md`）を整備。

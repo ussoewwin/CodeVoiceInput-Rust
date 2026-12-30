@@ -11,6 +11,8 @@
   </tr>
 </table>
 
+<p align="center"><a href="CHANGELOG.md"><b>変更履歴 / Changelog (v1.0.0)</b></a> · <a href="#動作環境">動作環境</a> · <a href="#クイックスタート">クイックスタート</a></p>
+
 Python 依存ゼロ・100% ネイティブ **Rust** (`eframe`/`egui`) で動作する、プログラミング・技術文書・ローカル AI 開発向けの Windows 常駐音声入力ツールです。
 
 推論エンジンには **speech.cpp v0.19.0**（`speech.dll` C ABI）を採用し、**CUDA FlashAttention ランタイム**（`runtime/speech-cuda/`、`GGML_CUDA_FA=ON`、`BF16` / `MMQ-Q8`、Vulkan/CPU 自動フォールバック）、**Silero VAD v6.2**（CPU・VRAM 消費 0）、OS レベルのホットキーフック（`WH_KEYBOARD_LL`）、ホットリロード対応の技術用語辞書を備えています。
@@ -162,6 +164,12 @@ copy target\release\code-voice-input.exe .\code-voice-input.exe
 | `src/hud.rs` | 最前面・非フォーカス奪取型 Win32 GDI フローティング HUD |
 | `src/vocab.rs` | ホットリロード対応辞書、ディレクトリ自動スキャン、置換・正規表現処理、プロンプトエコーガード |
 | `src/config.rs` | 前方互換デフォルト付き JSON 設定管理 |
+
+---
+
+## 変更履歴
+
+リリース履歴は [ja/CHANGELOG.md](CHANGELOG.md) を参照してください（初回公開: **v1.0.0**）。
 
 ---
 

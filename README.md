@@ -11,6 +11,8 @@
   </tr>
 </table>
 
+<p align="center"><a href="CHANGELOG.md"><b>Changelog (v1.0.0)</b></a> · <a href="#system-requirements">System Requirements</a> · <a href="#quick-start">Quick Start</a></p>
+
 A 100% native **Rust** (`eframe`/`egui`) Windows desktop voice input tool built for programming, technical writing, and local AI development workflows. No Python runtime required.
 
 Powered by **speech.cpp v0.19.0** (`speech.dll` C ABI) with a bundled **CUDA FlashAttention runtime** (`runtime/speech-cuda/`, `GGML_CUDA_FA=ON`, `BF16` / `MMQ-Q8`, automatic Vulkan/CPU fallback), **Silero VAD v6.2** on CPU (0 MB VRAM), OS-level hotkey hooks (`WH_KEYBOARD_LL`), and a hot-reloading custom technical vocabulary.
@@ -161,6 +163,12 @@ copy target\release\code-voice-input.exe .\code-voice-input.exe
 | `src/hud.rs` | Always-on-top, non-focus-stealing Win32 GDI floating status pill |
 | `src/vocab.rs` | Hot-reloading vocabulary manager, directory scanner, literal/regex post-processing, prompt-echo guard |
 | `src/config.rs` | JSON configuration schema with forward-compatible defaults |
+
+---
+
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md) for the release history (starting with **v1.0.0**).
 
 ---
 
