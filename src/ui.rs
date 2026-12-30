@@ -20,6 +20,28 @@ use crate::speech_asr::{
 use crate::vocab::VocabManager;
 use crate::win32_io::{self, GlobalHotkeyHook, HotkeyEvent};
 
+// ── Visual palette (layered dark studio theme) ────────────────────────────────
+const BG_CANVAS: egui::Color32 = egui::Color32::from_rgb(13, 17, 23);      // #0D1117
+const BG_SIDEBAR: egui::Color32 = egui::Color32::from_rgb(18, 23, 33);     // #121721
+const BG_CARD: egui::Color32 = egui::Color32::from_rgb(23, 29, 41);        // #171D29
+const BG_WELL: egui::Color32 = egui::Color32::from_rgb(11, 14, 20);        // #0B0E14
+const BG_NAV_ACTIVE: egui::Color32 = egui::Color32::from_rgb(29, 53, 87);  // #1D3557
+const BORDER_SUBTLE: egui::Color32 = egui::Color32::from_rgb(38, 48, 68);  // #263044
+const BORDER_WELL: egui::Color32 = egui::Color32::from_rgb(34, 43, 61);    // #222B3D
+
+const ACCENT_BLUE: egui::Color32 = egui::Color32::from_rgb(59, 130, 246);    // #3B82F6
+const ACCENT_BLUE_LT: egui::Color32 = egui::Color32::from_rgb(96, 165, 250); // #60A5FA
+const ACCENT_CYAN: egui::Color32 = egui::Color32::from_rgb(56, 189, 248);    // #38BDF8
+const ACCENT_GREEN: egui::Color32 = egui::Color32::from_rgb(34, 197, 94);    // #22C55E
+const ACCENT_RED: egui::Color32 = egui::Color32::from_rgb(239, 68, 68);      // #EF4444
+const ACCENT_CORAL: egui::Color32 = egui::Color32::from_rgb(244, 63, 94);    // #F43F5E
+const ACCENT_AMBER: egui::Color32 = egui::Color32::from_rgb(245, 158, 11);   // #F59E0B
+const ACCENT_PURPLE: egui::Color32 = egui::Color32::from_rgb(167, 139, 250); // #A78BFA
+
+const TEXT_PRIMARY: egui::Color32 = egui::Color32::from_rgb(241, 245, 249);   // #F1F5F9
+const TEXT_SECONDARY: egui::Color32 = egui::Color32::from_rgb(148, 163, 184); // #94A3B8
+const TEXT_MUTED: egui::Color32 = egui::Color32::from_rgb(100, 116, 139);     // #64748B
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Main,
@@ -34,6 +56,7 @@ pub struct HistoryEntry {
     pub model_id: String,
     pub audio_sec: f32,
     pub infer_ms: f64,
+    pub vad_regions: Option<usize>,
     pub raw_text: String,
     pub final_text: String,
     pub pasted: bool,
@@ -86,6 +109,10 @@ fn append_history_log(path: &PathBuf, line: &str) {
     }
 }
 
+fn bold_font(size: f32) -> egui::FontId {
+    egui::FontId::new(size, egui::FontFamily::Name("bold".into()))
+}
+
 fn setup_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
     fonts.font_data.insert(
@@ -101,6 +128,10 @@ fn setup_fonts(ctx: &egui::Context) {
         .entry(egui::FontFamily::Proportional)
         .or_default()
         .insert(0, "zen_maru_medium".to_string());
+    fonts.families.insert(
+        egui::FontFamily::Name("bold".into()),
+        vec!["zen_maru_bold".to_string(), "zen_maru_medium".to_string()],
+    );
     fonts
         .families
         .entry(egui::FontFamily::Monospace)
@@ -110,24 +141,159 @@ fn setup_fonts(ctx: &egui::Context) {
 }
 
 fn apply_theme(ctx: &egui::Context) {
+    let mut style = (*ctx.global_style()).clone();
+    style.spacing.item_spacing = egui::vec2(10.0, 8.0);
+    style.spacing.button_padding = egui::vec2(12.0, 6.0);
+    style.spacing.window_margin = egui::Margin::same(14);
+    style.spacing.indent = 14.0;
+
+    style.text_styles.insert(
+        egui::TextStyle::Heading,
+        bold_font(20.0),
+    );
+    style.text_styles.insert(
+        egui::TextStyle::Body,
+        egui::FontId::new(14.5, egui::FontFamily::Proportional),
+    );
+    style.text_styles.insert(
+        egui::TextStyle::Button,
+        egui::FontId::new(14.0, egui::FontFamily::Proportional),
+    );
+    style.text_styles.insert(
+        egui::TextStyle::Small,
+        egui::FontId::new(12.5, egui::FontFamily::Proportional),
+    );
+    style.text_styles.insert(
+        egui::TextStyle::Monospace,
+        egui::FontId::new(13.5, egui::FontFamily::Monospace),
+    );
+
     let mut v = egui::Visuals::dark();
-    v.window_fill = egui::Color32::from_rgb(18, 21, 28);
-    v.panel_fill = egui::Color32::from_rgb(22, 26, 34);
-    v.extreme_bg_color = egui::Color32::from_rgb(13, 16, 22);
-    v.selection.bg_fill = egui::Color32::from_rgb(56, 122, 224);
-    v.widgets.inactive.bg_fill = egui::Color32::from_rgb(35, 41, 54);
-    v.widgets.hovered.bg_fill = egui::Color32::from_rgb(47, 55, 72);
-    ctx.set_visuals(v);
+    v.window_fill = BG_CANVAS;
+    v.panel_fill = BG_CANVAS;
+    v.extreme_bg_color = BG_WELL;
+    v.faint_bg_color = egui::Color32::from_rgb(20, 26, 36);
+    v.override_text_color = Some(TEXT_PRIMARY);
+    v.selection.bg_fill = ACCENT_BLUE;
+    v.selection.stroke = egui::Stroke::new(1.0, TEXT_PRIMARY);
+
+    v.widgets.noninteractive.bg_fill = BG_CARD;
+    v.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, BORDER_SUBTLE);
+    v.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, TEXT_PRIMARY);
+    v.widgets.noninteractive.corner_radius = egui::CornerRadius::same(8);
+
+    v.widgets.inactive.bg_fill = egui::Color32::from_rgb(33, 41, 56);
+    v.widgets.inactive.weak_bg_fill = egui::Color32::from_rgb(30, 38, 52);
+    v.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(48, 60, 82));
+    v.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, TEXT_PRIMARY);
+    v.widgets.inactive.corner_radius = egui::CornerRadius::same(7);
+
+    v.widgets.hovered.bg_fill = egui::Color32::from_rgb(46, 57, 78);
+    v.widgets.hovered.weak_bg_fill = egui::Color32::from_rgb(42, 52, 72);
+    v.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, ACCENT_BLUE_LT);
+    v.widgets.hovered.fg_stroke = egui::Stroke::new(1.0, egui::Color32::WHITE);
+    v.widgets.hovered.corner_radius = egui::CornerRadius::same(7);
+
+    v.widgets.active.bg_fill = ACCENT_BLUE;
+    v.widgets.active.weak_bg_fill = ACCENT_BLUE;
+    v.widgets.active.bg_stroke = egui::Stroke::new(1.0, ACCENT_BLUE_LT);
+    v.widgets.active.fg_stroke = egui::Stroke::new(1.0, egui::Color32::WHITE);
+    v.widgets.active.corner_radius = egui::CornerRadius::same(7);
+
+    v.widgets.open.bg_fill = egui::Color32::from_rgb(38, 49, 68);
+    v.widgets.open.bg_stroke = egui::Stroke::new(1.0, ACCENT_BLUE);
+
+    style.visuals = v;
+    ctx.set_global_style(style);
 }
 
 fn status_display(status: &str) -> (&'static str, egui::Color32) {
     match status {
-        "ready" => ("待機中", egui::Color32::from_rgb(46, 204, 113)),
-        "recording" => ("録音中", egui::Color32::from_rgb(235, 87, 87)),
-        "transcribing" => ("変換中", egui::Color32::from_rgb(242, 179, 56)),
-        "loading" => ("モデル読込中", egui::Color32::from_rgb(90, 169, 250)),
-        "downloading" => ("DL中", egui::Color32::from_rgb(155, 135, 245)),
-        _ => ("未ロード", egui::Color32::from_rgb(140, 148, 160)),
+        "ready" => ("待機中", ACCENT_GREEN),
+        "recording" => ("録音中", ACCENT_RED),
+        "transcribing" => ("変換中", ACCENT_AMBER),
+        "loading" => ("モデル読込中", ACCENT_BLUE_LT),
+        "downloading" => ("ダウンロード中", ACCENT_PURPLE),
+        _ => ("未ロード", TEXT_SECONDARY),
+    }
+}
+
+fn card_frame<R>(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    egui::Frame::NONE
+        .fill(BG_CARD)
+        .stroke(egui::Stroke::new(1.0, BORDER_SUBTLE))
+        .corner_radius(10.0)
+        .inner_margin(egui::Margin::symmetric(16, 12))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            add_contents(ui)
+        })
+        .inner
+}
+
+fn badge_pill(ui: &mut egui::Ui, text: &str, color: egui::Color32) {
+    egui::Frame::NONE
+        .fill(color.gamma_multiply(0.16))
+        .stroke(egui::Stroke::new(1.0, color.gamma_multiply(0.65)))
+        .corner_radius(999.0)
+        .inner_margin(egui::Margin::symmetric(9, 2))
+        .show(ui, |ui| {
+            ui.label(egui::RichText::new(text).color(color).font(bold_font(11.5)));
+        });
+}
+
+fn seg_pill_button(ui: &mut egui::Ui, label: &str, selected: bool) -> bool {
+    let (fill, stroke, text_col) = if selected {
+        (ACCENT_BLUE.gamma_multiply(0.28), ACCENT_BLUE_LT, egui::Color32::WHITE)
+    } else {
+        (egui::Color32::from_rgb(28, 35, 48), BORDER_SUBTLE, TEXT_SECONDARY)
+    };
+    let btn = egui::Button::new(egui::RichText::new(label).color(text_col).font(if selected {
+        bold_font(13.0)
+    } else {
+        egui::FontId::new(13.0, egui::FontFamily::Proportional)
+    }))
+    .fill(fill)
+    .stroke(egui::Stroke::new(1.0, stroke))
+    .corner_radius(7.0)
+    .min_size(egui::vec2(0.0, 29.0));
+    ui.add(btn).clicked()
+}
+
+fn primary_button(ui: &mut egui::Ui, label: &str, color: egui::Color32, min_size: egui::Vec2) -> bool {
+    let btn = egui::Button::new(
+        egui::RichText::new(label)
+            .color(egui::Color32::WHITE)
+            .font(bold_font(13.5)),
+    )
+    .fill(color)
+    .stroke(egui::Stroke::new(1.0, color.gamma_multiply(1.25)))
+    .corner_radius(8.0)
+    .min_size(min_size);
+    ui.add(btn).clicked()
+}
+
+fn compact_model_name(model_id: Option<&str>) -> String {
+    match model_id {
+        Some(id) => find_catalog_entry(id)
+            .map(|e| e.label.to_string())
+            .unwrap_or_else(|| id.to_string()),
+        None => "なし".to_string(),
+    }
+}
+
+fn compact_backend_label(active_device: Option<&str>, badge: &str) -> String {
+    if let Some(d) = active_device {
+        if d.eq_ignore_ascii_case("cpu") {
+            return "CPU · VRAM 0".to_string();
+        }
+    }
+    if badge.contains("CUDA") {
+        "CUDA0 · FlashAttention".to_string()
+    } else if badge.contains("Vulkan") {
+        "Vulkan · フォールバック".to_string()
+    } else {
+        "CPU".to_string()
     }
 }
 
@@ -286,7 +452,7 @@ impl VoiceInputGui {
             new_rep_from: String::new(),
             new_rep_to: String::new(),
             new_term: String::new(),
-            preview_input: "ラスト版を作って、救援イメージ ロラローダと縫着のパージキャッシュをギットハブにプッシュして".to_string(),
+            preview_input: "ルストで最後のラストを修正して、求援イメージとLoRA Loaderと縫着をテスト".to_string(),
             preview_vocab,
             history_filter: String::new(),
             toast_msg: String::new(),
@@ -314,307 +480,496 @@ impl VoiceInputGui {
         self.show_toast("辞書を保存して反映しました");
     }
 
-    fn render_top_bar(&mut self, ui: &mut egui::Ui, snap: &SharedUiState) {
-        let (label, color) = status_display(&snap.status);
+    fn active_toast(&self) -> Option<&str> {
+        self.toast_until.and_then(|u| {
+            if Instant::now() < u && !self.toast_msg.is_empty() {
+                Some(self.toast_msg.as_str())
+            } else {
+                None
+            }
+        })
+    }
+
+    fn render_sidebar(&mut self, ui: &mut egui::Ui, snap: &SharedUiState) {
+        ui.add_space(4.0);
+        // Brand block
         ui.horizontal(|ui| {
-            ui.heading("CodeVoiceInput");
-            ui.add_space(6.0);
-            egui::Frame::NONE
-                .fill(color.gamma_multiply(0.18))
-                .stroke(egui::Stroke::new(1.0, color))
-                .corner_radius(10.0)
-                .inner_margin(egui::Margin::symmetric(10, 4))
-                .show(ui, |ui| {
-                    ui.colored_label(color, format!("● {label}"));
-                });
-
-            ui.add_space(4.0);
-            egui::Frame::NONE
-                .fill(egui::Color32::from_rgb(30, 44, 66))
-                .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(70, 130, 220)))
-                .corner_radius(10.0)
-                .inner_margin(egui::Margin::symmetric(10, 4))
-                .show(ui, |ui| {
-                    ui.colored_label(egui::Color32::from_rgb(138, 192, 255), &snap.backend_badge);
-                });
-
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if snap.active_model_id.is_some() {
-                    if ui.button("VRAM 解放").clicked() {
-                        let _ = self.cmd_tx.send(WorkerCmd::UnloadModel);
-                    }
-                } else if snap.status != "loading" && snap.status != "downloading" {
-                    if ui.button("モデル読込").clicked() {
-                        let _ = self
-                            .cmd_tx
-                            .send(WorkerCmd::LoadModel(self.cfg.selected_model_id.clone()));
-                    }
-                }
-                let rec_btn_text = if snap.status == "recording" {
-                    "■ 録音停止・自動入力"
-                } else {
-                    "● 録音開始"
-                };
-                if ui.button(rec_btn_text).clicked() {
-                    let _ = self.cmd_tx.send(WorkerCmd::ToggleRecord);
-                }
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(10.0, 34.0), egui::Sense::hover());
+            ui.painter().rect_filled(rect, 4.0, ACCENT_BLUE);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 1.0;
+                ui.label(egui::RichText::new("CodeVoiceInput").font(bold_font(17.5)).color(TEXT_PRIMARY));
+                ui.label(egui::RichText::new("Rust · FlashAttention").size(11.5).color(TEXT_MUTED));
             });
         });
 
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.tab, Tab::Main, "メイン");
-            ui.selectable_value(&mut self.tab, Tab::ModelGpu, "モデル・GPU");
-            ui.selectable_value(&mut self.tab, Tab::Vocab, "辞書・誤変換");
-            ui.selectable_value(&mut self.tab, Tab::History, "履歴・ログ");
-            if let Some(until) = self.toast_until {
-                if Instant::now() < until {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.colored_label(egui::Color32::from_rgb(110, 231, 183), &self.toast_msg);
-                    });
-                }
+        ui.add_space(16.0);
+
+        // Navigation buttons
+        for (target, icon, label) in [
+            (Tab::Main, "●", "メイン"),
+            (Tab::ModelGpu, "◆", "モデル・GPU"),
+            (Tab::Vocab, "≡", "辞書・誤変換"),
+            (Tab::History, "▸", "履歴・ログ"),
+        ] {
+            let active = self.tab == target;
+            let fill = if active { BG_NAV_ACTIVE } else { egui::Color32::TRANSPARENT };
+            let stroke = if active {
+                egui::Stroke::new(1.0, ACCENT_BLUE.gamma_multiply(0.55))
+            } else {
+                egui::Stroke::NONE
+            };
+            let text_col = if active { ACCENT_BLUE_LT } else { TEXT_SECONDARY };
+            let btn = egui::Button::new(
+                egui::RichText::new(format!("{icon}   {label}"))
+                    .color(text_col)
+                    .font(if active {
+                        bold_font(14.0)
+                    } else {
+                        egui::FontId::new(14.0, egui::FontFamily::Proportional)
+                    }),
+            )
+            .fill(fill)
+            .stroke(stroke)
+            .corner_radius(8.0)
+            .min_size(egui::vec2(ui.available_width(), 38.0));
+
+            let resp = ui.add(btn);
+            if resp.clicked() {
+                self.tab = target;
             }
+            ui.add_space(3.0);
+        }
+
+        // Bottom-pinned system status card
+        ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
+            ui.add_space(2.0);
+            egui::Frame::NONE
+                .fill(BG_CARD)
+                .stroke(egui::Stroke::new(1.0, BORDER_SUBTLE))
+                .corner_radius(10.0)
+                .inner_margin(egui::Margin::same(12))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    let (st_label, st_color) = status_display(&snap.status);
+
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new("システム状態").font(bold_font(12.0)).color(TEXT_MUTED));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            badge_pill(ui, &format!("● {st_label}"), st_color);
+                        });
+                    });
+
+                    ui.add_space(8.0);
+                    ui.label(
+                        egui::RichText::new(compact_model_name(snap.active_model_id.as_deref()))
+                            .font(bold_font(12.5))
+                            .color(TEXT_PRIMARY),
+                    );
+                    ui.add_space(2.0);
+                    let bk_text = compact_backend_label(snap.active_device.as_deref(), &snap.backend_badge);
+                    let bk_col = if bk_text.contains("CUDA") { ACCENT_CYAN } else { ACCENT_GREEN };
+                    ui.label(egui::RichText::new(bk_text).size(11.5).color(bk_col));
+
+                    let vad_label = if snap.vad_available && self.cfg.vad_enabled {
+                        "Silero VAD v6.2: ON"
+                    } else if snap.vad_available {
+                        "Silero VAD v6.2: OFF"
+                    } else {
+                        "Silero VAD: 未配置"
+                    };
+                    let vad_col = if snap.vad_available && self.cfg.vad_enabled {
+                        ACCENT_GREEN
+                    } else {
+                        TEXT_MUTED
+                    };
+                    ui.label(egui::RichText::new(vad_label).size(11.5).color(vad_col));
+
+                    ui.add_space(10.0);
+                    let w = ui.available_width();
+                    if snap.active_model_id.is_some() {
+                        let btn = egui::Button::new(
+                            egui::RichText::new("VRAM 解放").color(TEXT_PRIMARY).font(bold_font(12.5)),
+                        )
+                        .fill(egui::Color32::from_rgb(38, 46, 62))
+                        .stroke(egui::Stroke::new(1.0, BORDER_SUBTLE))
+                        .corner_radius(7.0)
+                        .min_size(egui::vec2(w, 32.0));
+                        if ui.add(btn).clicked() {
+                            let _ = self.cmd_tx.send(WorkerCmd::UnloadModel);
+                        }
+                    } else if snap.status != "loading" && snap.status != "downloading" {
+                        if primary_button(ui, "モデル読込", ACCENT_BLUE, egui::vec2(w, 32.0)) {
+                            let _ = self.cmd_tx.send(WorkerCmd::LoadModel(self.cfg.selected_model_id.clone()));
+                        }
+                    } else {
+                        ui.centered_and_justified(|ui| {
+                            ui.small(egui::RichText::new("処理中...").color(TEXT_MUTED));
+                        });
+                    }
+                });
         });
     }
 
     fn render_main_tab(&mut self, ui: &mut egui::Ui, snap: &SharedUiState) {
-        // Prominent dynamic usage banner + target window indicator
-        let hk_name = win32_io::hotkey_label(&self.cfg.hotkey);
-        let gesture = if self.cfg.input_mode.eq_ignore_ascii_case("push_to_talk") {
-            format!("使い方: チャット欄をクリック → [{hk_name}] を押したまま話す → 離すと自動入力")
-        } else if self.cfg.hotkey.eq_ignore_ascii_case("lctrl") {
-            "使い方: チャット欄をクリック → [Left Ctrl] を少し長押しで録音開始（手を離してOK）→ もう一回押すと自動入力".to_string()
-        } else {
-            format!("使い方: チャット欄をクリック → [{hk_name}] で録音開始 → もう一回押すと自動入力")
-        };
-        let target_label = if snap.target_window_title.is_empty() {
-            "入力先: (チャット欄をクリックすると自動検出)".to_string()
-        } else {
-            format!("入力先: {}", snap.target_window_title)
-        };
-        egui::Frame::NONE
-            .fill(egui::Color32::from_rgb(24, 38, 56))
-            .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(68, 128, 210)))
-            .corner_radius(6.0)
-            .inner_margin(egui::Margin::symmetric(10, 6))
-            .show(ui, |ui| {
-                ui.colored_label(egui::Color32::from_rgb(190, 222, 255), gesture);
-                ui.small(target_label);
-            });
-        ui.add_space(6.0);
-
         if !snap.last_error.is_empty() {
             egui::Frame::NONE
-                .fill(egui::Color32::from_rgb(66, 28, 32))
-                .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(235, 87, 87)))
-                .corner_radius(6.0)
-                .inner_margin(8.0)
+                .fill(ACCENT_RED.gamma_multiply(0.14))
+                .stroke(egui::Stroke::new(1.0, ACCENT_RED.gamma_multiply(0.7)))
+                .corner_radius(8.0)
+                .inner_margin(egui::Margin::symmetric(12, 8))
                 .show(ui, |ui| {
-                    ui.colored_label(egui::Color32::from_rgb(255, 175, 175), &snap.last_error);
+                    ui.set_width(ui.available_width());
+                    ui.colored_label(egui::Color32::from_rgb(255, 180, 180), &snap.last_error);
                 });
-            ui.add_space(6.0);
+            ui.add_space(10.0);
         }
 
-        // Waveform / live level meter
-        egui::Frame::group(ui.style()).show(ui, |ui| {
-            let rms = f32::from_bits(self.live_rms.load(Ordering::Relaxed));
+        // ── Card 1: Hero Control & Live Waveform Visualizer ──
+        card_frame(ui, |ui| {
+            let hk_name = win32_io::hotkey_label(&self.cfg.hotkey);
+            let gesture = if self.cfg.input_mode.eq_ignore_ascii_case("push_to_talk") {
+                format!("[{hk_name}] 長押し中のみ録音 → 離すと自動入力")
+            } else if self.cfg.hotkey.eq_ignore_ascii_case("lctrl") {
+                "[Left Ctrl] 少し長押しで開始 → もう一回押すと自動入力".to_string()
+            } else {
+                format!("[{hk_name}] 押して開始 → 再押しで自動入力")
+            };
+
             ui.horizontal(|ui| {
-                ui.strong("マイク入力レベル");
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 3.0;
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new("音声入力モニター").font(bold_font(16.5)).color(TEXT_PRIMARY));
+                        ui.add_space(4.0);
+                        badge_pill(ui, &gesture, ACCENT_BLUE_LT);
+                    });
+                    if snap.target_window_title.is_empty() {
+                        ui.label(
+                            egui::RichText::new("● 入力先: チャット欄やエディタをクリックすると自動検出します")
+                                .size(12.5)
+                                .color(TEXT_MUTED),
+                        );
+                    } else {
+                        ui.label(
+                            egui::RichText::new(format!("● 入力先: {}", snap.target_window_title))
+                                .size(12.5)
+                                .color(ACCENT_GREEN),
+                        );
+                    }
+                });
+
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.monospace(format!("RMS {:.4}", rms));
+                    let is_rec = snap.status == "recording";
+                    let (btn_txt, btn_col) = if is_rec {
+                        ("■ 録音停止・入力", ACCENT_RED)
+                    } else {
+                        ("● 録音開始", ACCENT_BLUE)
+                    };
+                    if primary_button(ui, btn_txt, btn_col, egui::vec2(148.0, 38.0)) {
+                        let _ = self.cmd_tx.send(WorkerCmd::ToggleRecord);
+                    }
                 });
             });
-            ui.add_space(4.0);
-            let desired = egui::vec2(ui.available_width(), 56.0);
+
+            ui.add_space(10.0);
+
+            // Recessed waveform visualizer
+            let rms = f32::from_bits(self.live_rms.load(Ordering::Relaxed));
+            let desired = egui::vec2(ui.available_width(), 78.0);
             let (rect, _) = ui.allocate_exact_size(desired, egui::Sense::hover());
             let painter = ui.painter();
-            painter.rect_filled(rect, 6.0, egui::Color32::from_rgb(14, 17, 24));
+            painter.rect_filled(rect, 8.0, BG_WELL);
+            painter.rect_stroke(
+                rect,
+                8.0,
+                egui::Stroke::new(
+                    1.0,
+                    if snap.status == "recording" {
+                        ACCENT_CORAL.gamma_multiply(0.65)
+                    } else {
+                        BORDER_WELL
+                    },
+                ),
+                egui::StrokeKind::Inside,
+            );
+
+            let cy = rect.center().y;
+            painter.line_segment(
+                [egui::pos2(rect.left() + 12.0, cy), egui::pos2(rect.right() - 12.0, cy)],
+                egui::Stroke::new(1.0, egui::Color32::from_rgb(30, 38, 54)),
+            );
+
             let bars: Vec<f32> = self
                 .waveform
                 .lock()
                 .map(|w| w.iter().copied().collect())
                 .unwrap_or_default();
             if !bars.is_empty() {
+                let pad_x = 14.0;
+                let inner_w = (rect.width() - pad_x * 2.0).max(1.0);
                 let n = bars.len() as f32;
-                let step = rect.width() / n;
-                let bar_w = (step - 2.0).max(2.0);
-                let active_color = if snap.status == "recording" {
-                    egui::Color32::from_rgb(235, 87, 87)
-                } else {
-                    egui::Color32::from_rgb(76, 154, 255)
-                };
+                let step = inner_w / n;
+                let bar_w = (step - 3.0).max(2.5);
+                let is_rec = snap.status == "recording";
                 for (i, v) in bars.iter().enumerate() {
-                    let h = (rect.height() - 10.0) * v.clamp(0.03, 1.0);
-                    let x = rect.left() + i as f32 * step + 1.0;
-                    let cy = rect.center().y;
+                    let norm = v.clamp(0.03, 1.0);
+                    let h = ((rect.height() - 22.0) * norm).max(3.0);
+                    let x = rect.left() + pad_x + i as f32 * step + 1.5;
+                    let col = if !is_rec {
+                        ACCENT_CYAN.gamma_multiply(0.45 + norm * 0.45)
+                    } else if norm > 0.72 {
+                        ACCENT_AMBER
+                    } else {
+                        ACCENT_CORAL
+                    };
                     let bar_rect = egui::Rect::from_min_max(
                         egui::pos2(x, cy - h * 0.5),
                         egui::pos2(x + bar_w, cy + h * 0.5),
                     );
-                    painter.rect_filled(bar_rect, 2.0, active_color);
+                    painter.rect_filled(bar_rect, 2.5, col);
                 }
             }
+
+            // Monospace RMS readout overlay (top-right inside well)
+            painter.text(
+                egui::pos2(rect.right() - 12.0, rect.top() + 10.0),
+                egui::Align2::RIGHT_TOP,
+                format!("RMS {:.4}", rms),
+                egui::FontId::new(11.5, egui::FontFamily::Monospace),
+                TEXT_MUTED,
+            );
         });
 
-        ui.add_space(8.0);
+        ui.add_space(10.0);
 
-        // Hotkey & Behavior
-        egui::Frame::group(ui.style()).show(ui, |ui| {
-            ui.strong("ホットキー & 動作設定");
-            ui.add_space(4.0);
-            let mut changed = false;
-            ui.horizontal_wrapped(|ui| {
-                ui.label("起動キー:");
-                for (key, lbl) in [
-                    ("lctrl", "Left Ctrl (長押し・推奨)"),
-                    ("rctrl", "Right Ctrl (乗っ取り)"),
-                    ("ctrl+shift+space", "Ctrl+Shift+Space"),
-                    ("alt+space", "Alt+Space (乗っ取り)"),
-                    ("f9", "F9"),
-                ] {
-                    if ui.radio_value(&mut self.cfg.hotkey, key.to_string(), lbl).clicked() {
+        // ── Row 2: Balanced 2-Column Settings Cards ──
+        let mut changed = false;
+        ui.columns(2, |cols| {
+            // Left card: Hotkey & Input mode
+            card_frame(&mut cols[0], |ui| {
+                ui.label(egui::RichText::new("ショートカット & 入力方式").font(bold_font(14.5)).color(TEXT_PRIMARY));
+                ui.add_space(6.0);
+                ui.label(egui::RichText::new("起動キー").size(12.0).color(TEXT_MUTED));
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+                    for (key, lbl) in [
+                        ("lctrl", "Left Ctrl"),
+                        ("rctrl", "Right Ctrl"),
+                        ("ctrl+shift+space", "Ctrl+Shift+Space"),
+                        ("alt+space", "Alt+Space"),
+                        ("f9", "F9"),
+                    ] {
+                        let sel = self.cfg.hotkey.eq_ignore_ascii_case(key);
+                        if seg_pill_button(ui, lbl, sel) && !sel {
+                            self.cfg.hotkey = key.to_string();
+                            changed = true;
+                        }
+                    }
+                });
+
+                ui.add_space(8.0);
+                ui.label(egui::RichText::new("入力方式").size(12.0).color(TEXT_MUTED));
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+                    let is_toggle = !self.cfg.input_mode.eq_ignore_ascii_case("push_to_talk");
+                    if seg_pill_button(ui, "Toggle (ハンズフリー)", is_toggle) && !is_toggle {
+                        self.cfg.input_mode = "toggle".to_string();
                         changed = true;
                     }
+                    if seg_pill_button(ui, "Push-to-Talk (長押し)", !is_toggle) && is_toggle {
+                        self.cfg.input_mode = "push_to_talk".to_string();
+                        changed = true;
+                    }
+                });
+
+                if self.hotkey_hook.is_none() {
+                    ui.add_space(4.0);
+                    ui.colored_label(ACCENT_AMBER, "警告: グローバルフックの登録に失敗しました");
                 }
             });
-            ui.horizontal_wrapped(|ui| {
-                ui.label("入力方式:");
-                if ui
-                    .radio_value(&mut self.cfg.input_mode, "toggle".to_string(), "Toggle (長押し開始 / 再押し停止・推奨)")
-                    .clicked()
-                {
-                    changed = true;
-                }
-                if ui
-                    .radio_value(&mut self.cfg.input_mode, "push_to_talk".to_string(), "Push-to-Talk (ずっと長押し)")
-                    .clicked()
-                {
-                    changed = true;
-                }
+
+            // Right card: Behavior options
+            card_frame(&mut cols[1], |ui| {
+                ui.label(egui::RichText::new("動作オプション").font(bold_font(14.5)).color(TEXT_PRIMARY));
+                ui.add_space(6.0);
+                ui.columns(2, |c| {
+                    changed |= c[0].checkbox(&mut self.cfg.show_hud, "フローティング HUD").changed();
+                    changed |= c[0].checkbox(&mut self.cfg.auto_paste, "自動貼り付け (Ctrl+V)").changed();
+                    changed |= c[0].checkbox(&mut self.cfg.sound_effects, "効果音").changed();
+                    changed |= c[1].checkbox(&mut self.cfg.swallow_hotkey, "他アプリへキー横取り").changed();
+                    changed |= c[1].checkbox(&mut self.cfg.restore_clipboard, "クリップボード復元").changed();
+                    changed |= c[1].checkbox(&mut self.cfg.vad_enabled, "Silero VAD 有効").changed();
+                });
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new("Toggle 無音自動停止:").size(12.5).color(TEXT_SECONDARY));
+                    let mut ms = self.cfg.auto_stop_silence_ms as i64;
+                    if ui.add(egui::DragValue::new(&mut ms).range(0..=10000).suffix(" ms")).changed() {
+                        self.cfg.auto_stop_silence_ms = ms.max(0) as u64;
+                        changed = true;
+                    }
+                    ui.label(egui::RichText::new("(0=手動)").size(11.5).color(TEXT_MUTED));
+                });
             });
-            ui.horizontal_wrapped(|ui| {
-                changed |= ui
-                    .checkbox(&mut self.cfg.show_hud, "フローティング HUD 表示")
-                    .changed();
-                changed |= ui
-                    .checkbox(&mut self.cfg.swallow_hotkey, "他アプリへキーを渡さない (横取り)")
-                    .changed();
-                changed |= ui
-                    .checkbox(&mut self.cfg.auto_paste, "自動で Ctrl+V 貼り付け")
-                    .changed();
-                changed |= ui
-                    .checkbox(&mut self.cfg.restore_clipboard, "クリップボードを復元")
-                    .changed();
-                changed |= ui.checkbox(&mut self.cfg.sound_effects, "効果音").changed();
-            });
-            ui.horizontal(|ui| {
-                ui.label("Toggle 無音自動停止 (0=無効):");
-                let mut ms = self.cfg.auto_stop_silence_ms as i64;
-                if ui.add(egui::DragValue::new(&mut ms).range(0..=10000).suffix(" ms")).changed() {
-                    self.cfg.auto_stop_silence_ms = ms.max(0) as u64;
-                    changed = true;
-                }
-            });
-            if self.hotkey_hook.is_none() {
-                ui.colored_label(
-                    egui::Color32::from_rgb(242, 179, 56),
-                    "警告: WH_KEYBOARD_LL グローバルフックの登録に失敗しました。",
-                );
-            }
-            if changed {
-                self.apply_config_change();
-            }
         });
 
-        ui.add_space(8.0);
+        if changed {
+            self.apply_config_change();
+        }
 
-        // Latest transcription result
-        egui::Frame::group(ui.style()).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.strong("最新の認識結果");
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if snap.last_audio_sec > 0.0 || snap.last_infer_ms > 0.0 {
-                        let hints = match (snap.last_used_prompt, snap.last_used_keywords) {
-                            (true, true) => "Prompt+Keywords",
-                            (true, false) => "Prompt",
-                            (false, true) => "Keywords",
-                            _ => "なし",
-                        };
-                        let vad_s = match snap.last_vad_regions {
-                            Some(n) => format!(" | VAD {n}区間"),
-                            None => String::new(),
-                        };
-                        ui.small(format!(
-                            "音声 {:.2}s | GPU推論 {:.0}ms | ヒント: {}{}",
-                            snap.last_audio_sec, snap.last_infer_ms, hints, vad_s
-                        ));
+        ui.add_space(10.0);
+
+        // ── Card 3: Latest Recognition Result (fills remaining height cleanly) ──
+        let rem_h = ui.available_height().max(170.0);
+        egui::Frame::NONE
+            .fill(BG_CARD)
+            .stroke(egui::Stroke::new(1.0, BORDER_SUBTLE))
+            .corner_radius(10.0)
+            .inner_margin(egui::Margin::symmetric(16, 12))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.set_min_height((rem_h - 2.0).max(150.0));
+
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new("最新の認識結果").font(bold_font(15.0)).color(TEXT_PRIMARY));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if snap.last_audio_sec > 0.0 || snap.last_infer_ms > 0.0 {
+                            if let Some(n) = snap.last_vad_regions {
+                                badge_pill(ui, &format!("VAD {n}区間"), ACCENT_GREEN);
+                            }
+                            if snap.last_used_keywords {
+                                badge_pill(ui, "Keywords", ACCENT_GREEN);
+                            }
+                            if snap.last_used_prompt {
+                                badge_pill(ui, "Prompt", ACCENT_BLUE_LT);
+                            }
+                            badge_pill(ui, &format!("推論 {:.0}ms", snap.last_infer_ms), ACCENT_AMBER);
+                            badge_pill(ui, &format!("音声 {:.2}s", snap.last_audio_sec), TEXT_SECONDARY);
+                        }
+                    });
+                });
+
+                ui.add_space(6.0);
+
+                let has_diff = !snap.last_raw.is_empty() && snap.last_raw != snap.last_text;
+                let footer_reserve = if has_diff { 66.0 } else { 44.0 };
+                let box_h = (ui.available_height() - footer_reserve).max(76.0);
+
+                let mut text = snap.last_text.clone();
+                egui::Frame::NONE
+                    .fill(BG_WELL)
+                    .stroke(egui::Stroke::new(1.0, BORDER_WELL))
+                    .corner_radius(8.0)
+                    .inner_margin(egui::Margin::same(10))
+                    .show(ui, |ui| {
+                        ui.add_sized(
+                            [ui.available_width(), (box_h - 20.0).max(56.0)],
+                            egui::TextEdit::multiline(&mut text)
+                                .frame(egui::Frame::NONE)
+                                .font(egui::FontId::new(15.0, egui::FontFamily::Proportional))
+                                .hint_text("チャット欄をクリック → [Left Ctrl] を少し長押しで開始 → もう一回押すと自動入力されます。"),
+                        );
+                    });
+
+                if has_diff {
+                    ui.add_space(3.0);
+                    ui.label(
+                        egui::RichText::new(format!("RAW: {}", snap.last_raw))
+                            .size(12.0)
+                            .color(TEXT_MUTED),
+                    );
+                }
+
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    let enabled = !snap.last_text.is_empty();
+                    ui.add_enabled_ui(enabled, |ui| {
+                        if primary_button(ui, "入力先へ再貼り付け (Ctrl+V)", ACCENT_BLUE, egui::vec2(0.0, 32.0)) {
+                            let t = snap.last_text.clone();
+                            let hwnd = snap.last_target_hwnd;
+                            let restore = self.cfg.restore_clipboard;
+                            let pd = self.cfg.paste_delay_ms;
+                            let rd = self.cfg.restore_clipboard_delay_ms;
+                            thread::spawn(move || {
+                                win32_io::paste_text_to_target(&t, hwnd, restore, pd, rd);
+                            });
+                            self.show_toast("入力先ウィンドウへ貼り付けました");
+                        }
+                        if ui.add_sized([76.0, 32.0], egui::Button::new("コピー")).clicked() {
+                            if win32_io::set_clipboard_text(&snap.last_text) {
+                                self.show_toast("クリップボードへコピーしました");
+                            }
+                        }
+                    });
+                    if ui.add_sized([124.0, 32.0], egui::Button::new("フォルダを開く")).clicked() {
+                        win32_io::open_path_in_shell(&self.root);
+                    }
+                    if let Some(msg) = self.active_toast() {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.colored_label(ACCENT_GREEN, format!("✓ {msg}"));
+                        });
                     }
                 });
             });
-            ui.add_space(4.0);
-            let mut text = snap.last_text.clone();
-            ui.add(
-                egui::TextEdit::multiline(&mut text)
-                    .desired_rows(4)
-                    .desired_width(f32::INFINITY)
-                    .hint_text("チャット欄をクリック → [Left Ctrl] を少し長押しで開始 → もう一回押すと自動入力されます。"),
-            );
-            if !snap.last_raw.is_empty() && snap.last_raw != snap.last_text {
-                ui.small(format!("変換前 (RAW): {}", snap.last_raw));
-            }
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                if ui.button("コピー").clicked() && !snap.last_text.is_empty() {
-                    if win32_io::set_clipboard_text(&snap.last_text) {
-                        self.show_toast("クリップボードへコピーしました");
-                    }
-                }
-                if ui.button("入力先へ再貼り付け (Ctrl+V)").clicked() && !snap.last_text.is_empty() {
-                    let t = snap.last_text.clone();
-                    let hwnd = snap.last_target_hwnd;
-                    let restore = self.cfg.restore_clipboard;
-                    let pd = self.cfg.paste_delay_ms;
-                    let rd = self.cfg.restore_clipboard_delay_ms;
-                    thread::spawn(move || {
-                        win32_io::paste_text_to_target(&t, hwnd, restore, pd, rd);
-                    });
-                    self.show_toast("入力先ウィンドウへ貼り付けました");
-                }
-                if ui.button("フォルダを開く").clicked() {
-                    win32_io::open_path_in_shell(&self.root);
-                }
-            });
-        });
     }
 
     fn render_model_gpu_tab(&mut self, ui: &mut egui::Ui, snap: &SharedUiState) {
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            egui::Frame::group(ui.style()).show(ui, |ui| {
-                ui.strong(format!("推論バックエンド (speech.cpp {})", snap.library_version));
-                ui.add_space(4.0);
-                ui.label(format!("アクティブ構成: {}", snap.backend_badge));
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            // Hardware card
+            card_frame(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new(format!("推論環境 (speech.cpp {})", snap.library_version))
+                            .font(bold_font(16.0))
+                            .color(TEXT_PRIMARY),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let vad_col = if snap.vad_available { ACCENT_GREEN } else { TEXT_MUTED };
+                        badge_pill(
+                            ui,
+                            if snap.vad_available { "Silero VAD v6.2 (CPU)" } else { "Silero VAD 未配置" },
+                            vad_col,
+                        );
+                        badge_pill(ui, &snap.backend_badge, ACCENT_CYAN);
+                    });
+                });
+                ui.add_space(8.0);
                 for d in &snap.devices {
-                    ui.small(format!(
-                        "• {} [{}] — {} ({:.1} GB / 空き {:.1} GB)",
-                        d.name,
-                        d.kind,
-                        d.description,
-                        d.total_bytes as f64 / 1e9,
-                        d.free_bytes as f64 / 1e9
-                    ));
+                    let total_gb = d.total_bytes as f64 / 1e9;
+                    let free_gb = d.free_bytes as f64 / 1e9;
+                    let used_ratio = if total_gb > 0.0 {
+                        ((total_gb - free_gb) / total_gb).clamp(0.0, 1.0) as f32
+                    } else {
+                        0.0
+                    };
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new(&d.name).font(bold_font(13.5)).color(TEXT_PRIMARY));
+                        badge_pill(ui, &d.kind.to_ascii_uppercase(), if d.kind == "gpu" { ACCENT_BLUE_LT } else { TEXT_SECONDARY });
+                        ui.label(egui::RichText::new(&d.description).size(13.0).color(TEXT_SECONDARY));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.monospace(format!("空き {:.1} / {:.1} GB", free_gb, total_gb));
+                        });
+                    });
+                    if total_gb > 0.0 {
+                        let pb = egui::ProgressBar::new(used_ratio)
+                            .desired_height(6.0)
+                            .fill(if d.kind == "gpu" { ACCENT_BLUE } else { ACCENT_GREEN });
+                        ui.add(pb);
+                    }
+                    ui.add_space(4.0);
                 }
             });
 
             if !snap.download_status.is_empty() {
-                ui.add_space(6.0);
-                ui.colored_label(
-                    egui::Color32::from_rgb(155, 135, 245),
-                    format!("ダウンロード: {}", snap.download_status),
-                );
+                ui.add_space(8.0);
+                card_frame(ui, |ui| {
+                    ui.colored_label(ACCENT_PURPLE, format!("ダウンロード進行中: {}", snap.download_status));
+                });
             }
 
-            ui.add_space(8.0);
-            ui.strong("ASR モデル一覧 (GGUF / FlashAttention 対応)");
+            ui.add_space(12.0);
+            ui.label(egui::RichText::new("ASR モデル一覧").font(bold_font(15.5)).color(TEXT_PRIMARY));
             ui.add_space(4.0);
 
             let models_dir = self.root.join("models");
@@ -623,191 +978,219 @@ impl VoiceInputGui {
                 let is_active = snap.active_model_id.as_deref() == Some(entry.id);
                 let is_downloading = snap.downloading_model.as_deref() == Some(entry.id);
 
-                egui::Frame::group(ui.style()).show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.strong(entry.label);
-                        ui.small(format!("({})", entry.size_label));
-                        if entry.supports_prompt {
-                            ui.colored_label(egui::Color32::from_rgb(90, 169, 250), "[Prompt]");
-                        }
-                        if entry.supports_keywords {
-                            ui.colored_label(egui::Color32::from_rgb(110, 231, 183), "[Keywords 直接ブースト]");
-                        }
-                        if is_active {
-                            ui.colored_label(egui::Color32::from_rgb(46, 204, 113), "● 読込中");
-                        }
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if local_file.is_some() {
-                                if !is_active {
-                                    if ui.button("選択してロード").clicked() {
-                                        self.cfg.selected_model_id = entry.id.to_string();
-                                        self.apply_config_change();
-                                        let _ = self.cmd_tx.send(WorkerCmd::LoadModel(entry.id.to_string()));
-                                    }
-                                } else {
-                                    ui.label("使用中");
-                                }
-                            } else if is_downloading {
-                                ui.label("DL中...");
-                            } else if ui.button("ダウンロード").clicked() {
-                                let _ = self.cmd_tx.send(WorkerCmd::PullModel(entry.id.to_string()));
+                let border = if is_active { ACCENT_GREEN.gamma_multiply(0.8) } else { BORDER_SUBTLE };
+                egui::Frame::NONE
+                    .fill(BG_CARD)
+                    .stroke(egui::Stroke::new(if is_active { 1.5 } else { 1.0 }, border))
+                    .corner_radius(10.0)
+                    .inner_margin(egui::Margin::symmetric(16, 11))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new(entry.label).font(bold_font(14.5)).color(TEXT_PRIMARY));
+                            badge_pill(ui, entry.size_label, TEXT_SECONDARY);
+                            if entry.prefer_cpu {
+                                badge_pill(ui, "CPU · VRAM 0", ACCENT_GREEN);
+                            } else if entry.supports_prompt {
+                                badge_pill(ui, "FlashAttention", ACCENT_CYAN);
                             }
+                            if entry.supports_prompt {
+                                badge_pill(ui, "Prompt", ACCENT_BLUE_LT);
+                            }
+                            if entry.supports_keywords {
+                                badge_pill(ui, "Keywords 直接ブースト", ACCENT_GREEN);
+                            }
+                            if is_active {
+                                badge_pill(ui, "● 使用中", ACCENT_GREEN);
+                            }
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if local_file.is_some() {
+                                    if !is_active {
+                                        if primary_button(ui, "選択してロード", ACCENT_BLUE, egui::vec2(124.0, 30.0)) {
+                                            self.cfg.selected_model_id = entry.id.to_string();
+                                            self.apply_config_change();
+                                            let _ = self.cmd_tx.send(WorkerCmd::LoadModel(entry.id.to_string()));
+                                        }
+                                    }
+                                } else if is_downloading {
+                                    badge_pill(ui, "DL中...", ACCENT_PURPLE);
+                                } else if ui
+                                    .add_sized([116.0, 30.0], egui::Button::new("ダウンロード"))
+                                    .clicked()
+                                {
+                                    let _ = self.cmd_tx.send(WorkerCmd::PullModel(entry.id.to_string()));
+                                }
+                            });
                         });
+                        ui.add_space(2.0);
+                        ui.label(
+                            egui::RichText::new(format!("{}   |   言語: {}", entry.description, entry.languages))
+                                .size(12.5)
+                                .color(TEXT_SECONDARY),
+                        );
                     });
-                    ui.small(format!("{} — 言語: {}", entry.description, entry.languages));
-                });
-                ui.add_space(4.0);
+                ui.add_space(6.0);
             }
 
             ui.add_space(8.0);
-            egui::Frame::group(ui.style()).show(ui, |ui| {
-                ui.strong("音声入力・VRAM 設定");
-                ui.add_space(4.0);
-                let mut changed = false;
-
-                ui.horizontal(|ui| {
-                    ui.label("マイク:");
-                    let current_mic = self.cfg.mic_device.clone().unwrap_or_default();
-                    let selected_label = if current_mic.is_empty() {
-                        "既定のマイク".to_string()
-                    } else {
-                        current_mic.clone()
-                    };
-                    egui::ComboBox::from_id_salt("mic_select")
-                        .selected_text(selected_label)
-                        .show_ui(ui, |ui| {
-                            if ui
-                                .selectable_label(self.cfg.mic_device.is_none(), "既定のマイク")
-                                .clicked()
-                            {
-                                self.cfg.mic_device = None;
-                                changed = true;
-                            }
-                            for (_id, name) in &self.mic_devices {
-                                let sel = self.cfg.mic_device.as_deref() == Some(name.as_str());
-                                if ui.selectable_label(sel, name).clicked() {
-                                    self.cfg.mic_device = Some(name.clone());
+            // 2-column detailed settings
+            let mut changed = false;
+            ui.columns(2, |cols| {
+                card_frame(&mut cols[0], |ui| {
+                    ui.label(egui::RichText::new("マイク & VAD 設定").font(bold_font(14.5)).color(TEXT_PRIMARY));
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        ui.label("マイク:");
+                        let current_mic = self.cfg.mic_device.clone().unwrap_or_default();
+                        let selected_label = if current_mic.is_empty() {
+                            "既定のマイク".to_string()
+                        } else {
+                            current_mic.clone()
+                        };
+                        egui::ComboBox::from_id_salt("mic_select")
+                            .width(210.0)
+                            .selected_text(selected_label)
+                            .show_ui(ui, |ui| {
+                                if ui.selectable_label(self.cfg.mic_device.is_none(), "既定のマイク").clicked() {
+                                    self.cfg.mic_device = None;
                                     changed = true;
                                 }
+                                for (_id, name) in &self.mic_devices {
+                                    let sel = self.cfg.mic_device.as_deref() == Some(name.as_str());
+                                    if ui.selectable_label(sel, name).clicked() {
+                                        self.cfg.mic_device = Some(name.clone());
+                                        changed = true;
+                                    }
+                                }
+                            });
+                        if ui.button("↻").clicked() {
+                            self.mic_devices = audio_in::list_input_devices();
+                        }
+                    });
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        ui.label("言語:");
+                        for (code, lbl) in [("ja", "日本語"), ("auto", "自動"), ("en", "英語")] {
+                            let sel = self.cfg.language == code;
+                            if seg_pill_button(ui, lbl, sel) && !sel {
+                                self.cfg.language = code.to_string();
+                                changed = true;
                             }
-                        });
-                    if ui.button("再取得").clicked() {
-                        self.mic_devices = audio_in::list_input_devices();
-                    }
+                        }
+                    });
+                    ui.add_space(6.0);
+                    changed |= ui.checkbox(&mut self.cfg.vad_enabled, "Silero VAD を使用 (無音・打鍵音カット)").changed();
+                    ui.horizontal(|ui| {
+                        ui.label("VAD しきい値:");
+                        changed |= ui.add(egui::Slider::new(&mut self.cfg.vad_threshold, 0.10..=0.90)).changed();
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("最短録音秒数:");
+                        changed |= ui.add(egui::Slider::new(&mut self.cfg.min_duration_sec, 0.1..=1.5).suffix(" s")).changed();
+                    });
                 });
 
-                ui.horizontal(|ui| {
-                    ui.label("認識言語:");
-                    for (code, lbl) in [("ja", "日本語 (ja)"), ("auto", "自動 (auto)"), ("en", "英語 (en)")] {
-                        if ui.radio_value(&mut self.cfg.language, code.to_string(), lbl).clicked() {
+                card_frame(&mut cols[1], |ui| {
+                    ui.label(egui::RichText::new("Keywords & VRAM 管理").font(bold_font(14.5)).color(TEXT_PRIMARY));
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        ui.label("Keywords 強度:");
+                        changed |= ui.add(egui::Slider::new(&mut self.cfg.keywords_alpha, 0.0..=4.0)).changed();
+                    });
+                    changed |= ui
+                        .checkbox(&mut self.cfg.keywords_guard, "Keywords 誤爆防止ガード (keywords_guard)")
+                        .changed();
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        ui.label("無音 RMS しきい値:");
+                        changed |= ui.add(egui::Slider::new(&mut self.cfg.silence_rms_threshold, 0.0..=0.01)).changed();
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("クリップボード復元遅延:");
+                        let mut ms = self.cfg.restore_clipboard_delay_ms as i64;
+                        if ui.add(egui::DragValue::new(&mut ms).range(100..=2000).suffix(" ms")).changed() {
+                            self.cfg.restore_clipboard_delay_ms = ms.max(100) as u64;
                             changed = true;
                         }
-                    }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("自動 VRAM 解放 (0=無効):");
+                        let mut secs = self.cfg.auto_unload_seconds as i64;
+                        if ui.add(egui::DragValue::new(&mut secs).range(0..=7200).suffix(" 秒")).changed() {
+                            self.cfg.auto_unload_seconds = secs.max(0) as u64;
+                            changed = true;
+                        }
+                    });
+                    changed |= ui.checkbox(&mut self.cfg.preload_model, "起動時にモデルを自動ロード").changed();
                 });
-
-                ui.horizontal(|ui| {
-                    let vad_status = if snap.vad_available {
-                        "Silero VAD v6.2 (CPU · VRAM 0): 有効"
-                    } else {
-                        "Silero VAD v6.2: 未配置 (RMS トリミングで動作)"
-                    };
-                    ui.small(vad_status);
-                });
-
-                changed |= ui
-                    .checkbox(&mut self.cfg.vad_enabled, "Silero VAD を使用 (無音・打鍵音カット)")
-                    .changed();
-
-                ui.horizontal(|ui| {
-                    ui.label("VAD しきい値:");
-                    changed |= ui
-                        .add(egui::Slider::new(&mut self.cfg.vad_threshold, 0.10..=0.90))
-                        .changed();
-                });
-
-                ui.horizontal(|ui| {
-                    ui.label("Keywords 強度 (alpha):");
-                    changed |= ui
-                        .add(egui::Slider::new(&mut self.cfg.keywords_alpha, 0.0..=4.0))
-                        .changed();
-                });
-
-                changed |= ui
-                    .checkbox(&mut self.cfg.keywords_guard, "Keywords 誤爆防止ガード (keywords_guard)")
-                    .changed();
-
-                ui.horizontal(|ui| {
-                    ui.label("最短録音秒数:");
-                    changed |= ui
-                        .add(egui::Slider::new(&mut self.cfg.min_duration_sec, 0.1..=1.5).suffix(" s"))
-                        .changed();
-                });
-
-                ui.horizontal(|ui| {
-                    ui.label("無音判定 RMS:");
-                    changed |= ui
-                        .add(egui::Slider::new(&mut self.cfg.silence_rms_threshold, 0.0..=0.01))
-                        .changed();
-                });
-
-                ui.horizontal(|ui| {
-                    ui.label("クリップボード復元遅延:");
-                    let mut rms_ms = self.cfg.restore_clipboard_delay_ms as i64;
-                    if ui.add(egui::DragValue::new(&mut rms_ms).range(100..=2000).suffix(" ms")).changed() {
-                        self.cfg.restore_clipboard_delay_ms = rms_ms.max(100) as u64;
-                        changed = true;
-                    }
-                });
-
-                ui.horizontal(|ui| {
-                    ui.label("無操作時の自動 VRAM 解放 (0=無効):");
-                    let mut secs = self.cfg.auto_unload_seconds as i64;
-                    if ui
-                        .add(egui::DragValue::new(&mut secs).range(0..=7200).suffix(" 秒"))
-                        .changed()
-                    {
-                        self.cfg.auto_unload_seconds = secs.max(0) as u64;
-                        changed = true;
-                    }
-                });
-
-                changed |= ui
-                    .checkbox(&mut self.cfg.preload_model, "起動時にモデルを自動ロード")
-                    .changed();
-
-                if changed {
-                    self.apply_config_change();
-                }
             });
+            if changed {
+                self.apply_config_change();
+            }
         });
     }
 
     fn render_vocab_tab(&mut self, ui: &mut egui::Ui, snap: &SharedUiState) {
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            egui::Frame::group(ui.style()).show(ui, |ui| {
-                ui.strong("誤変換テストプレビュー");
-                ui.add(egui::TextEdit::singleline(&mut self.preview_input).desired_width(f32::INFINITY));
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            // Live test preview
+            card_frame(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new("誤変換テストプレビュー").font(bold_font(15.0)).color(TEXT_PRIMARY));
+                    if let Some(msg) = self.active_toast() {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.colored_label(ACCENT_GREEN, format!("✓ {msg}"));
+                        });
+                    }
+                });
+                ui.add_space(6.0);
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.preview_input)
+                        .desired_width(f32::INFINITY)
+                        .margin(egui::Margin::symmetric(10, 7)),
+                );
+                ui.add_space(6.0);
                 let out = self.preview_vocab.postprocess(&self.preview_input);
-                ui.colored_label(egui::Color32::from_rgb(110, 231, 183), format!("→ {out}"));
+                egui::Frame::NONE
+                    .fill(ACCENT_GREEN.gamma_multiply(0.10))
+                    .stroke(egui::Stroke::new(1.0, ACCENT_GREEN.gamma_multiply(0.45)))
+                    .corner_radius(7.0)
+                    .inner_margin(egui::Margin::symmetric(12, 7))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(egui::RichText::new(format!("→  {out}")).color(ACCENT_GREEN).font(bold_font(14.0)));
+                    });
             });
 
-            ui.add_space(8.0);
+            ui.add_space(10.0);
 
-            egui::Frame::group(ui.style()).show(ui, |ui| {
+            // Replacement rules card
+            card_frame(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.strong(format!("誤変換の置換ルール ({} 件)", self.vocab_editor.replacements.len()));
+                    ui.label(
+                        egui::RichText::new(format!("誤変換の置換ルール ({} 件)", self.vocab_editor.replacements.len()))
+                            .font(bold_font(15.0))
+                            .color(TEXT_PRIMARY),
+                    );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.button("vocab.json を開く").clicked() {
                             win32_io::open_path_in_shell(&self.vocab_path);
                         }
                     });
                 });
-                ui.add_space(4.0);
+                ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    ui.add(egui::TextEdit::singleline(&mut self.new_rep_from).hint_text("誤変換 (例: 縫着)").desired_width(180.0));
-                    ui.label("→");
-                    ui.add(egui::TextEdit::singleline(&mut self.new_rep_to).hint_text("正しい表記 (例: Nunchaku)").desired_width(180.0));
-                    if ui.button("追加 & 保存").clicked() {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.new_rep_from)
+                            .hint_text("誤変換 (例: 縫着)")
+                            .desired_width(210.0),
+                    );
+                    ui.label(egui::RichText::new("→").color(TEXT_MUTED));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.new_rep_to)
+                            .hint_text("正しい表記 (例: Nunchaku)")
+                            .desired_width(210.0),
+                    );
+                    if primary_button(ui, "追加 & 保存", ACCENT_BLUE, egui::vec2(108.0, 29.0)) {
                         let k = self.new_rep_from.trim().to_string();
                         let v = self.new_rep_to.trim().to_string();
                         if !k.is_empty() && !v.is_empty() {
@@ -818,38 +1201,51 @@ impl VoiceInputGui {
                         }
                     }
                 });
-                ui.add_space(4.0);
+                ui.add_space(8.0);
                 let mut remove_key: Option<String> = None;
-                egui::Grid::new("rep_grid").striped(true).show(ui, |ui| {
-                    for (k, v) in &self.vocab_editor.replacements {
-                        ui.label(k);
-                        ui.label("→");
-                        ui.monospace(v);
-                        if ui.small_button("削除").clicked() {
-                            remove_key = Some(k.clone());
+                egui::Grid::new("rep_grid")
+                    .num_columns(4)
+                    .spacing([18.0, 6.0])
+                    .min_col_width(40.0)
+                    .striped(true)
+                    .show(ui, |ui| {
+                        for (k, v) in &self.vocab_editor.replacements {
+                            ui.label(k);
+                            ui.label(egui::RichText::new("→").color(TEXT_MUTED));
+                            ui.label(egui::RichText::new(v).monospace().color(ACCENT_CYAN));
+                            if ui.small_button("× 削除").clicked() {
+                                remove_key = Some(k.clone());
+                            }
+                            ui.end_row();
                         }
-                        ui.end_row();
-                    }
-                });
+                    });
                 if let Some(k) = remove_key {
                     self.vocab_editor.replacements.remove(&k);
                     self.apply_vocab_change();
                 }
             });
 
-            ui.add_space(8.0);
+            ui.add_space(10.0);
 
-            egui::Frame::group(ui.style()).show(ui, |ui| {
-                ui.strong(format!(
-                    "技術用語ヒント (prompt: {} 件 / 自動スキャンリポジトリ: {} 件)",
-                    self.vocab_editor.initial_prompt_terms.len(),
-                    snap.scanned_repos_count
-                ));
+            // Prompt terms & auto scan
+            card_frame(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "技術用語ヒント (prompt: {} 件 / 自動スキャン: {} 件)",
+                            self.vocab_editor.initial_prompt_terms.len(),
+                            snap.scanned_repos_count
+                        ))
+                        .font(bold_font(15.0))
+                        .color(TEXT_PRIMARY),
+                    );
+                });
+                ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     let changed = ui
                         .checkbox(&mut self.cfg.auto_scan_enabled, "リポジトリフォルダを自動スキャン (config.json)")
                         .changed();
-                    if ui.button("再スキャン").clicked() {
+                    if ui.button("↻ 再スキャン").clicked() {
                         let _ = self.cmd_tx.send(WorkerCmd::RescanDirs);
                         self.show_toast("リポジトリを再スキャンしました");
                     }
@@ -858,9 +1254,14 @@ impl VoiceInputGui {
                         let _ = self.cmd_tx.send(WorkerCmd::RescanDirs);
                     }
                 });
+                ui.add_space(4.0);
                 ui.horizontal(|ui| {
-                    ui.add(egui::TextEdit::singleline(&mut self.new_term).hint_text("用語を追加 (例: MyCustomNode)").desired_width(240.0));
-                    if ui.button("追加 & 保存").clicked() {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.new_term)
+                            .hint_text("用語を追加 (例: MyCustomNode)")
+                            .desired_width(260.0),
+                    );
+                    if primary_button(ui, "追加 & 保存", ACCENT_BLUE, egui::vec2(108.0, 29.0)) {
                         let t = self.new_term.trim().to_string();
                         if !t.is_empty() && !self.vocab_editor.initial_prompt_terms.contains(&t) {
                             self.vocab_editor.initial_prompt_terms.push(t);
@@ -869,16 +1270,28 @@ impl VoiceInputGui {
                         }
                     }
                 });
-                ui.add_space(4.0);
+                ui.add_space(8.0);
                 let mut remove_idx: Option<usize> = None;
                 ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
                     for (i, term) in self.vocab_editor.initial_prompt_terms.iter().enumerate() {
-                        ui.horizontal(|ui| {
-                            ui.small(term);
-                            if ui.small_button("×").clicked() {
-                                remove_idx = Some(i);
-                            }
-                        });
+                        egui::Frame::NONE
+                            .fill(egui::Color32::from_rgb(30, 38, 52))
+                            .stroke(egui::Stroke::new(1.0, BORDER_SUBTLE))
+                            .corner_radius(999.0)
+                            .inner_margin(egui::Margin::symmetric(10, 3))
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 5.0;
+                                    ui.label(egui::RichText::new(term).size(12.5).color(TEXT_PRIMARY));
+                                    if ui
+                                        .add(egui::Button::new(egui::RichText::new("×").size(12.0).color(TEXT_MUTED)).frame(false))
+                                        .clicked()
+                                    {
+                                        remove_idx = Some(i);
+                                    }
+                                });
+                            });
                     }
                 });
                 if let Some(i) = remove_idx {
@@ -890,24 +1303,35 @@ impl VoiceInputGui {
     }
 
     fn render_history_tab(&mut self, ui: &mut egui::Ui, snap: &SharedUiState) {
-        ui.horizontal(|ui| {
-            ui.label("検索:");
-            ui.add(egui::TextEdit::singleline(&mut self.history_filter).desired_width(240.0));
-            if ui.button("history.log を開く").clicked() {
-                if !self.history_log_path.exists() {
-                    let _ = fs::write(&self.history_log_path, "");
-                }
-                win32_io::open_path_in_shell(&self.history_log_path);
-            }
-            if ui.button("表示クリア").clicked() {
-                if let Ok(mut st) = self.shared.lock() {
-                    st.history.clear();
-                }
-            }
+        card_frame(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new("認識履歴").font(bold_font(15.5)).color(TEXT_PRIMARY));
+                ui.add_space(6.0);
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.history_filter)
+                        .hint_text("キーワードで検索...")
+                        .desired_width(240.0),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("表示クリア").clicked() {
+                        if let Ok(mut st) = self.shared.lock() {
+                            st.history.clear();
+                        }
+                    }
+                    if ui.button("history.log を開く").clicked() {
+                        if !self.history_log_path.exists() {
+                            let _ = fs::write(&self.history_log_path, "");
+                        }
+                        win32_io::open_path_in_shell(&self.history_log_path);
+                    }
+                });
+            });
         });
-        ui.add_space(6.0);
+
+        ui.add_space(10.0);
+
         let filter = self.history_filter.trim().to_ascii_lowercase();
-        egui::ScrollArea::vertical().show(ui, |ui| {
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             for entry in snap.history.iter().rev() {
                 if !filter.is_empty()
                     && !entry.final_text.to_ascii_lowercase().contains(&filter)
@@ -915,29 +1339,50 @@ impl VoiceInputGui {
                 {
                     continue;
                 }
-                egui::Frame::group(ui.style()).show(ui, |ui| {
+                card_frame(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.small(format!(
-                            "{} | {} | {:.2}s → {:.0}ms | paste={}",
-                            entry.timestamp, entry.model_id, entry.audio_sec, entry.infer_ms, entry.pasted
-                        ));
+                        ui.label(egui::RichText::new(&entry.timestamp).monospace().size(12.0).color(TEXT_MUTED));
+                        badge_pill(ui, &entry.model_id, ACCENT_BLUE_LT);
+                        badge_pill(ui, &format!("{:.2}s", entry.audio_sec), TEXT_SECONDARY);
+                        badge_pill(ui, &format!("{:.0}ms", entry.infer_ms), ACCENT_AMBER);
+                        if let Some(n) = entry.vad_regions {
+                            badge_pill(ui, &format!("VAD {n}"), ACCENT_GREEN);
+                        }
+                        if entry.pasted {
+                            badge_pill(ui, "自動入力", ACCENT_GREEN);
+                        }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui.small_button("コピー").clicked() {
                                 if win32_io::set_clipboard_text(&entry.final_text) {
                                     self.show_toast("コピーしました");
                                 }
                             }
+                            if ui.small_button("再貼り付け").clicked() {
+                                let t = entry.final_text.clone();
+                                let hwnd = snap.last_target_hwnd;
+                                let restore = self.cfg.restore_clipboard;
+                                let pd = self.cfg.paste_delay_ms;
+                                let rd = self.cfg.restore_clipboard_delay_ms;
+                                thread::spawn(move || {
+                                    win32_io::paste_text_to_target(&t, hwnd, restore, pd, rd);
+                                });
+                                self.show_toast("入力先へ再貼り付けしました");
+                            }
                         });
                     });
-                    ui.label(&entry.final_text);
+                    ui.add_space(6.0);
+                    ui.label(egui::RichText::new(&entry.final_text).size(14.5).color(TEXT_PRIMARY));
                     if entry.raw_text != entry.final_text {
-                        ui.small(format!("RAW: {}", entry.raw_text));
+                        ui.add_space(2.0);
+                        ui.label(egui::RichText::new(format!("RAW: {}", entry.raw_text)).size(12.0).color(TEXT_MUTED));
                     }
                 });
-                ui.add_space(4.0);
+                ui.add_space(6.0);
             }
             if snap.history.is_empty() {
-                ui.weak("まだ認識履歴はありません。");
+                card_frame(ui, |ui| {
+                    ui.label(egui::RichText::new("まだ認識履歴はありません。").color(TEXT_MUTED));
+                });
             }
         });
     }
@@ -982,15 +1427,29 @@ impl eframe::App for VoiceInputGui {
             ctx.request_repaint_after(Duration::from_millis(120));
         }
 
-        egui::Panel::top("top_bar").show(ui, |ui| {
-            self.render_top_bar(ui, &snap);
-        });
-        egui::CentralPanel::default().show(ui, |ui| match self.tab {
-            Tab::Main => self.render_main_tab(ui, &snap),
-            Tab::ModelGpu => self.render_model_gpu_tab(ui, &snap),
-            Tab::Vocab => self.render_vocab_tab(ui, &snap),
-            Tab::History => self.render_history_tab(ui, &snap),
-        });
+        let sidebar_frame = egui::Frame::NONE
+            .fill(BG_SIDEBAR)
+            .stroke(egui::Stroke::new(1.0, BORDER_SUBTLE))
+            .inner_margin(egui::Margin::symmetric(14, 14));
+        egui::Panel::left("nav")
+            .resizable(false)
+            .exact_size(220.0)
+            .frame(sidebar_frame)
+            .show(ui, |ui| {
+                self.render_sidebar(ui, &snap);
+            });
+
+        let central_frame = egui::Frame::NONE
+            .fill(BG_CANVAS)
+            .inner_margin(egui::Margin::same(16));
+        egui::CentralPanel::default()
+            .frame(central_frame)
+            .show(ui, |ui| match self.tab {
+                Tab::Main => self.render_main_tab(ui, &snap),
+                Tab::ModelGpu => self.render_model_gpu_tab(ui, &snap),
+                Tab::Vocab => self.render_vocab_tab(ui, &snap),
+                Tab::History => self.render_history_tab(ui, &snap),
+            });
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
@@ -1339,6 +1798,7 @@ fn worker_loop(
                     model_id: cfg.selected_model_id.clone(),
                     audio_sec: dur,
                     infer_ms: out.infer_ms,
+                    vad_regions,
                     raw_text: out.text.clone(),
                     final_text: final_text.clone(),
                     pasted,
@@ -1604,10 +2064,8 @@ fn worker_loop(
                         }
                     }
 
-                    // Safety cap
                     let should_cap = cfg.max_record_seconds > 0 && elapsed >= cfg.max_record_seconds as f32;
 
-                    // Toggle-mode silence auto-stop
                     let mut should_auto_stop = false;
                     if !cfg.input_mode.eq_ignore_ascii_case("push_to_talk") && cfg.auto_stop_silence_ms > 0 {
                         let base = cfg.silence_rms_threshold.max(0.002);
@@ -1679,8 +2137,8 @@ fn worker_loop(
 pub fn run_gui(root: PathBuf) -> Result<(), String> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([980.0, 740.0])
-            .with_min_inner_size([760.0, 580.0])
+            .with_inner_size([1060.0, 720.0])
+            .with_min_inner_size([860.0, 600.0])
             .with_title("CodeVoiceInput (Rust + CUDA FlashAttention)"),
         ..Default::default()
     };
