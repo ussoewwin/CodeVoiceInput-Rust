@@ -510,7 +510,7 @@ impl VoiceInputGui {
             (Tab::Main, "●", "メイン"),
             (Tab::ModelGpu, "◆", "モデル・GPU"),
             (Tab::Vocab, "≡", "辞書・誤変換"),
-            (Tab::History, "▸", "履歴・ログ"),
+            (Tab::History, "■", "履歴・ログ"),
         ] {
             let active = self.tab == target;
             let fill = if active { BG_NAV_ACTIVE } else { egui::Color32::TRANSPARENT };
@@ -550,63 +550,65 @@ impl VoiceInputGui {
                 .corner_radius(10.0)
                 .inner_margin(egui::Margin::same(12))
                 .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    let (st_label, st_color) = status_display(&snap.status);
+                    ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| {
+                        ui.set_width(ui.available_width());
+                        let (st_label, st_color) = status_display(&snap.status);
 
-                    ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new("システム状態").font(bold_font(12.0)).color(TEXT_MUTED));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            badge_pill(ui, &format!("● {st_label}"), st_color);
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new("システム状態").font(bold_font(12.0)).color(TEXT_MUTED));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                badge_pill(ui, &format!("● {st_label}"), st_color);
+                            });
                         });
+
+                        ui.add_space(8.0);
+                        ui.label(
+                            egui::RichText::new(compact_model_name(snap.active_model_id.as_deref()))
+                                .font(bold_font(12.5))
+                                .color(TEXT_PRIMARY),
+                        );
+                        ui.add_space(2.0);
+                        let bk_text = compact_backend_label(snap.active_device.as_deref(), &snap.backend_badge);
+                        let bk_col = if bk_text.contains("CUDA") { ACCENT_CYAN } else { ACCENT_GREEN };
+                        ui.label(egui::RichText::new(bk_text).size(11.5).color(bk_col));
+
+                        let vad_label = if snap.vad_available && self.cfg.vad_enabled {
+                            "Silero VAD v6.2: ON"
+                        } else if snap.vad_available {
+                            "Silero VAD v6.2: OFF"
+                        } else {
+                            "Silero VAD: 未配置"
+                        };
+                        let vad_col = if snap.vad_available && self.cfg.vad_enabled {
+                            ACCENT_GREEN
+                        } else {
+                            TEXT_MUTED
+                        };
+                        ui.label(egui::RichText::new(vad_label).size(11.5).color(vad_col));
+
+                        ui.add_space(10.0);
+                        let w = ui.available_width();
+                        if snap.active_model_id.is_some() {
+                            let btn = egui::Button::new(
+                                egui::RichText::new("VRAM 解放").color(TEXT_PRIMARY).font(bold_font(12.5)),
+                            )
+                            .fill(egui::Color32::from_rgb(38, 46, 62))
+                            .stroke(egui::Stroke::new(1.0, BORDER_SUBTLE))
+                            .corner_radius(7.0)
+                            .min_size(egui::vec2(w, 32.0));
+                            if ui.add(btn).clicked() {
+                                let _ = self.cmd_tx.send(WorkerCmd::UnloadModel);
+                            }
+                        } else if snap.status != "loading" && snap.status != "downloading" {
+                            if primary_button(ui, "モデル読込", ACCENT_BLUE, egui::vec2(w, 32.0)) {
+                                let _ = self.cmd_tx.send(WorkerCmd::LoadModel(self.cfg.selected_model_id.clone()));
+                            }
+                        } else {
+                            ui.centered_and_justified(|ui| {
+                                ui.small(egui::RichText::new("処理中...").color(TEXT_MUTED));
+                            });
+                        }
                     });
-
-                    ui.add_space(8.0);
-                    ui.label(
-                        egui::RichText::new(compact_model_name(snap.active_model_id.as_deref()))
-                            .font(bold_font(12.5))
-                            .color(TEXT_PRIMARY),
-                    );
-                    ui.add_space(2.0);
-                    let bk_text = compact_backend_label(snap.active_device.as_deref(), &snap.backend_badge);
-                    let bk_col = if bk_text.contains("CUDA") { ACCENT_CYAN } else { ACCENT_GREEN };
-                    ui.label(egui::RichText::new(bk_text).size(11.5).color(bk_col));
-
-                    let vad_label = if snap.vad_available && self.cfg.vad_enabled {
-                        "Silero VAD v6.2: ON"
-                    } else if snap.vad_available {
-                        "Silero VAD v6.2: OFF"
-                    } else {
-                        "Silero VAD: 未配置"
-                    };
-                    let vad_col = if snap.vad_available && self.cfg.vad_enabled {
-                        ACCENT_GREEN
-                    } else {
-                        TEXT_MUTED
-                    };
-                    ui.label(egui::RichText::new(vad_label).size(11.5).color(vad_col));
-
-                    ui.add_space(10.0);
-                    let w = ui.available_width();
-                    if snap.active_model_id.is_some() {
-                        let btn = egui::Button::new(
-                            egui::RichText::new("VRAM 解放").color(TEXT_PRIMARY).font(bold_font(12.5)),
-                        )
-                        .fill(egui::Color32::from_rgb(38, 46, 62))
-                        .stroke(egui::Stroke::new(1.0, BORDER_SUBTLE))
-                        .corner_radius(7.0)
-                        .min_size(egui::vec2(w, 32.0));
-                        if ui.add(btn).clicked() {
-                            let _ = self.cmd_tx.send(WorkerCmd::UnloadModel);
-                        }
-                    } else if snap.status != "loading" && snap.status != "downloading" {
-                        if primary_button(ui, "モデル読込", ACCENT_BLUE, egui::vec2(w, 32.0)) {
-                            let _ = self.cmd_tx.send(WorkerCmd::LoadModel(self.cfg.selected_model_id.clone()));
-                        }
-                    } else {
-                        ui.centered_and_justified(|ui| {
-                            ui.small(egui::RichText::new("処理中...").color(TEXT_MUTED));
-                        });
-                    }
                 });
         });
     }
@@ -748,6 +750,7 @@ impl VoiceInputGui {
         ui.columns(2, |cols| {
             // Left card: Hotkey & Input mode
             card_frame(&mut cols[0], |ui| {
+                ui.set_min_height(152.0);
                 ui.label(egui::RichText::new("ショートカット & 入力方式").font(bold_font(14.5)).color(TEXT_PRIMARY));
                 ui.add_space(6.0);
                 ui.label(egui::RichText::new("起動キー").size(12.0).color(TEXT_MUTED));
@@ -791,6 +794,7 @@ impl VoiceInputGui {
 
             // Right card: Behavior options
             card_frame(&mut cols[1], |ui| {
+                ui.set_min_height(152.0);
                 ui.label(egui::RichText::new("動作オプション").font(bold_font(14.5)).color(TEXT_PRIMARY));
                 ui.add_space(6.0);
                 ui.columns(2, |c| {
@@ -853,7 +857,7 @@ impl VoiceInputGui {
                 ui.add_space(6.0);
 
                 let has_diff = !snap.last_raw.is_empty() && snap.last_raw != snap.last_text;
-                let footer_reserve = if has_diff { 66.0 } else { 44.0 };
+                let footer_reserve = if has_diff { 84.0 } else { 62.0 };
                 let box_h = (ui.available_height() - footer_reserve).max(76.0);
 
                 let mut text = snap.last_text.clone();

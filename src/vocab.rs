@@ -112,6 +112,7 @@ impl Default for VocabData {
             ("エムアイティー", "MIT"),
             ("グーイ", "GUI"),
             ("リードミー", "README"),
+            ("ピング", "PNG"),
             ("ブイラム", "VRAM"),
             ("クーダ", "CUDA"),
             ("エイチエスダブリューキュー", "HSWQ"),
@@ -136,6 +137,7 @@ impl Default for VocabData {
             RegexRule { pattern: r"(^|[^A-Za-z0-9_])RUST($|[^A-Za-z0-9_])".into(), replacement: "${1}Rust${2}".into(), flags: "".into() },
             RegexRule { pattern: r"(^|[^A-Za-z0-9_])qwen\s*image($|[^A-Za-z0-9_])".into(), replacement: "${1}QwenImage${2}".into(), flags: "i".into() },
             RegexRule { pattern: r"(^|[^A-Za-z0-9_])lora\s*loader($|[^A-Za-z0-9_])".into(), replacement: "${1}LoRA Loader${2}".into(), flags: "i".into() },
+            RegexRule { pattern: r"(^|[^A-Za-z0-9_])lead\s+me($|[^A-Za-z0-9_])".into(), replacement: "${1}README${2}".into(), flags: "i".into() },
         ];
 
         let hallucination_blocklist = [
