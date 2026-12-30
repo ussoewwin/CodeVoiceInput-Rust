@@ -13,6 +13,18 @@
 
 ---
 
+## [v1.0.2](releases/v1.0.2.md) — 2026-12-30
+
+### MCP 使い勝手向上・読み上げバージョン正規化
+- `edit_vocab` を強化し、配列 **`add_regex_rules`** による一括登録（既存の `add_regex_rule` も互換維持）、保存前の `RegexBuilder` 構文検証、`(pattern, flags)` 重複統合（upsert）、および削除／hotwords／ブロックリスト編集（`remove_regex_patterns` / `remove_prompt_terms` / `add_extra_hotwords` / `remove_extra_hotwords` / `add_blocklist` / `remove_blocklist`）に対応。
+- `VocabManager::force_reload()` を追加し、IPC の `IpcReloadVocab` を無条件再読込へ変更（NTFS の粗粒 `mtime` による連続更新時の取りこぼしを防止）。
+- `get_vocab` に `query` 部分一致絞り込み・`totals` 総件数メタデータを追加し、`get_history` に `only_transcriptions` / `query` フィルタを追加。
+- `list_models` に稼働中 GUI からの `gui_running` / `loaded` / `active_device` を統合し、`get_status` に現在のキー／動作設定（`hotkey` / `left_handed` / `input_mode` / `vad_enabled` / `auto_paste` / `show_hud` / `auto_stop_silence_ms` / `selected_model_id`）を追加。
+- 汎用 `vocab::normalize_spoken_versions()` を実装し、日本語読み上げバージョン・PEP 440 `.postN` 表記（例: `一点三点一ポストツー → 1.3.1.post2`、`二点十五点零ポストワン → 2.15.0.post1`、`CUDA十三点五 → CUDA13.5`）を自動正規化しつつ、`一点だけ確認します` 等の通常文の誤変換を防止。
+- 読み上げバージョン正規化（UTF-8 文字境界安全確認含む）の単体テストを追加し、`code-voice-input-mcp.exe --self-test` を 11 項目へ拡張。
+
+---
+
 ## [v1.0.1](releases/v1.0.1.md) — 2026-12-30
 
 ### MCP サーバー・認証付きローカル IPC

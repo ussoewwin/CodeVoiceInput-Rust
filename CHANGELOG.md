@@ -13,6 +13,18 @@ All notable changes to **CodeVoiceInput-Rust** are documented in this file.
 
 ---
 
+## [v1.0.2](https://github.com/ussoewwin/CodeVoiceInput-Rust/releases/tag/v1.0.2) — 2026-12-30
+
+### MCP Usability & Spoken Version Normalization
+- Upgraded `edit_vocab` to support batch **`add_regex_rules`** (alongside backward-compatible `add_regex_rule`), upfront `RegexBuilder` syntax validation before saving, `(pattern, flags)` upsert deduplication, and removal/hotword/blocklist fields (`remove_regex_patterns`, `remove_prompt_terms`, `add_extra_hotwords`, `remove_extra_hotwords`, `add_blocklist`, `remove_blocklist`).
+- Added `VocabManager::force_reload()` and switched IPC `IpcReloadVocab` to unconditional reload so rapid sequential `edit_vocab` calls never miss updates due to coarse NTFS `mtime` granularity.
+- Added optional `query` substring filtering and section `totals` metadata to `get_vocab`, and optional `only_transcriptions` / `query` filtering to `get_history`.
+- Enriched `list_models` with live `gui_running` / `loaded` / `active_device` fields and enriched live `get_status` with current hotkey/behavior settings (`hotkey`, `left_handed`, `input_mode`, `vad_enabled`, `auto_paste`, `show_hud`, `auto_stop_silence_ms`, `selected_model_id`).
+- Implemented generic `vocab::normalize_spoken_versions()` to convert Japanese spoken semver and PEP 440 `.postN` suffixes (e.g., `一点三点一ポストツー → 1.3.1.post2`, `二点十五点零ポストワン → 2.15.0.post1`, `CUDA十三点五 → CUDA13.5`) with guards against false positives on ordinary prose (`一点だけ確認します`).
+- Added unit tests for spoken version normalization (including UTF-8 char-boundary safety) and extended `code-voice-input-mcp.exe --self-test` to 11 checks.
+
+---
+
 ## [v1.0.1](https://github.com/ussoewwin/CodeVoiceInput-Rust/releases/tag/v1.0.1) — 2026-12-30
 
 ### MCP Server & Authenticated Local IPC
