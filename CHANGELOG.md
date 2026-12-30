@@ -13,7 +13,7 @@ All notable changes to **CodeVoiceInput-Rust** are documented in this file.
 
 ---
 
-## v1.1.0 — 2026-12-30
+## [v1.0.1](https://github.com/ussoewwin/CodeVoiceInput-Rust/releases/tag/v1.0.1) — 2026-12-30
 
 ### MCP Server & Authenticated Local IPC
 - Refactored core modules into a shared library crate (`src/lib.rs`) producing two binaries:
