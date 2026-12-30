@@ -13,7 +13,7 @@ All notable changes to **CodeVoiceInput-Rust** are documented in this file.
 
 ---
 
-## v1.0.0 — 2026-12-30
+## [v1.0.0](https://github.com/ussoewwin/CodeVoiceInput-Rust/releases/tag/v1.0.0) — 2026-12-30
 
 Initial public release of **CodeVoiceInput-Rust**, a 100% native Rust (`eframe`/`egui`) Windows desktop voice input tool built for programming, technical writing, and local AI development workflows.
 
