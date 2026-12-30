@@ -13,6 +13,20 @@ All notable changes to **CodeVoiceInput-Rust** are documented in this file.
 
 ---
 
+## v1.1.0 — 2026-12-30
+
+### MCP Server & Authenticated Local IPC
+- Refactored core modules into a shared library crate (`src/lib.rs`) producing two binaries:
+  - `code-voice-input.exe`: elevated Windows GUI (`requireAdministrator` manifest + multi-size PE icon scoped strictly via `cargo:rustc-link-arg-bin=code-voice-input=...`).
+  - `code-voice-input-mcp.exe`: non-elevated native Rust console-subsystem stdio **Model Context Protocol (MCP)** server (`JSON-RPC 2.0`, `2024-11-05` / `2025-03-26`) with zero new external dependencies.
+- Added authenticated loopback NDJSON IPC (`src/ipc.rs`, `127.0.0.1:0`, non-HTTP with per-session random token in gitignored `ipc.json`) bridging the MCP server cleanly into the elevated GUI worker thread.
+- Added 16 MCP tools (`get_status`, `list_models`, `load_model`, `unload_model`, `start_recording`, `stop_recording`, `cancel_recording`, `transcribe_wav`, `get_config`, `update_config`, `get_vocab`, `edit_vocab`, `test_vocab`, `get_history`, `paste_text`, `launch_gui`) with standalone fallback when the GUI is not running.
+- Added a pure-Rust RIFF/WAVE reader (`audio_in::load_wav_mono_16k`, 16-bit PCM and 32-bit float, downmix + linear resample to 16 kHz) for `transcribe_wav`.
+- Added live bidirectional config/vocab synchronization between IPC updates and the GUI (`cfg_sync_version` / `vocab_sync_version`).
+- Added `code-voice-input-mcp.exe --self-test` and an IPC roundtrip/auth unit test.
+
+---
+
 ## [v1.0.0](https://github.com/ussoewwin/CodeVoiceInput-Rust/releases/tag/v1.0.0) — 2026-12-30
 
 Initial public release of **CodeVoiceInput-Rust**, a 100% native Rust (`eframe`/`egui`) Windows desktop voice input tool built for programming, technical writing, and local AI development workflows.

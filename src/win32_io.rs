@@ -230,6 +230,42 @@ pub fn is_process_elevated() -> bool {
     }
 }
 
+#[link(name = "shell32")]
+extern "system" {
+    fn ShellExecuteW(
+        hwnd: *mut c_void,
+        lp_operation: *const u16,
+        lp_file: *const u16,
+        lp_parameters: *const u16,
+        lp_directory: *const u16,
+        n_show_cmd: i32,
+    ) -> isize;
+}
+
+const SW_SHOWNORMAL: i32 = 1;
+
+/// Launch an executable elevated via Windows UAC (`runas`).
+pub fn launch_elevated_exe(exe_path: &Path, work_dir: &Path) -> Result<(), String> {
+    let op: Vec<u16> = "runas\0".encode_utf16().collect();
+    let file = wide_null(exe_path);
+    let dir = wide_null(work_dir);
+    let ret = unsafe {
+        ShellExecuteW(
+            ptr::null_mut(),
+            op.as_ptr(),
+            file.as_ptr(),
+            ptr::null(),
+            dir.as_ptr(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if ret <= 32 {
+        Err(format!("ShellExecuteW(runas) failed (code={ret})"))
+    } else {
+        Ok(())
+    }
+}
+
 pub fn input_struct_size() -> usize {
     std::mem::size_of::<INPUT>()
 }
@@ -618,6 +654,18 @@ fn hook_shared() -> &'static Mutex<HookShared> {
 pub fn set_recording_state(recording: bool) {
     if let Ok(mut st) = hook_shared().lock() {
         st.is_recording = recording;
+    }
+}
+
+pub fn update_hook_config(hotkey: &str, input_mode: &str, swallow_hotkey: bool) {
+    if let Ok(mut st) = hook_shared().lock() {
+        st.hotkey = hotkey.trim().to_ascii_lowercase();
+        st.input_mode = input_mode.trim().to_ascii_lowercase();
+        st.swallow_hotkey = swallow_hotkey;
+        st.is_trigger_held = false;
+        st.ctrl_pending = false;
+        st.ctrl_used_as_combo = false;
+        st.ctrl_started = false;
     }
 }
 

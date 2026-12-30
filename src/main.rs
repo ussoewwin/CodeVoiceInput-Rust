@@ -1,12 +1,6 @@
 #![cfg_attr(all(target_os = "windows", not(debug_assertions)), windows_subsystem = "windows")]
 
-mod audio_in;
-mod config;
-mod hud;
-mod speech_asr;
-mod ui;
-mod vocab;
-mod win32_io;
+use code_voice_input::{audio_in, config, hud, speech_asr, ui, vocab, win32_io};
 
 use std::path::PathBuf;
 use std::sync::mpsc;

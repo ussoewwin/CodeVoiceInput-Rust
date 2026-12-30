@@ -1,0 +1,732 @@
+//! Native Rust stdio MCP (Model Context Protocol) server for `CodeVoiceInput-Rust`.
+//!
+//! Runs non-elevated as a console-subsystem binary (`code-voice-input-mcp.exe`).
+//! Bridges live GUI actions to the elevated `code-voice-input.exe` over authenticated
+//! loopback NDJSON IPC (`ipc.json`), and handles standalone operations directly
+//! (config, vocab, model catalog, history, WAV transcription, and elevated launch).
+
+use std::fs;
+use std::io::{self, BufRead, Write};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde_json::{json, Map, Value};
+
+use code_voice_input::audio_in::{self, SAMPLE_RATE};
+use code_voice_input::config::{self, AppConfig};
+use code_voice_input::ipc::{self, IpcClientError};
+use code_voice_input::speech_asr::{self, SpeechAsrEngine, MODEL_CATALOG};
+use code_voice_input::vocab::{RegexRule, VocabManager};
+use code_voice_input::win32_io;
+
+const SERVER_NAME: &str = "code-voice-input";
+const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+fn app_root() -> PathBuf {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            if dir.join("runtime").is_dir() {
+                return dir.to_path_buf();
+            }
+        }
+    }
+    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+}
+
+fn tool_def(name: &str, description: &str, properties: Value, required: &[&str]) -> Value {
+    json!({
+        "name": name,
+        "description": description,
+        "inputSchema": {
+            "type": "object",
+            "properties": properties,
+            "required": required,
+        }
+    })
+}
+
+fn list_tools() -> Vec<Value> {
+    vec![
+        tool_def(
+            "get_status",
+            "Return live GUI status (running, elevated, active model, backend, VAD, target window, last transcription) or standalone status when the GUI is closed.",
+            json!({}),
+            &[],
+        ),
+        tool_def(
+            "list_models",
+            "List all supported ASR models, local GGUF availability, sizes, execution paths, and hint capabilities.",
+            json!({}),
+            &[],
+        ),
+        tool_def(
+            "load_model",
+            "Load a downloaded ASR model into the running GUI (GPU CUDA FlashAttention or CPU).",
+            json!({
+                "model_id": { "type": "string", "description": "Catalog model ID (e.g. qwen3-asr-1.7b:q8_0, haas-ja-v1.0:q8_0)." }
+            }),
+            &["model_id"],
+        ),
+        tool_def(
+            "unload_model",
+            "Unload the active ASR model in the running GUI to immediately release VRAM.",
+            json!({}),
+            &[],
+        ),
+        tool_def(
+            "start_recording",
+            "Start microphone voice recording inside the running GUI.",
+            json!({}),
+            &[],
+        ),
+        tool_def(
+            "stop_recording",
+            "Stop microphone recording inside the running GUI and optionally wait for transcription and auto-paste result.",
+            json!({
+                "wait": { "type": "boolean", "description": "Wait for transcription to finish and return the result (default: true)." }
+            }),
+            &[],
+        ),
+        tool_def(
+            "cancel_recording",
+            "Cancel an active microphone recording inside the running GUI without transcribing or pasting.",
+            json!({}),
+            &[],
+        ),
+        tool_def(
+            "transcribe_wav",
+            "Transcribe a local RIFF/WAVE file (16-bit PCM or 32-bit float) directly using speech.cpp CUDA FlashAttention / CPU + Silero VAD + vocab post-processing.",
+            json!({
+                "wav_path": { "type": "string", "description": "Absolute path to the WAV file." },
+                "model_id": { "type": "string", "description": "Optional catalog model ID (defaults to selected_model_id in config.json)." },
+                "use_vad": { "type": "boolean", "description": "Enable Silero VAD v6.2 filtering if available (default: true)." }
+            }),
+            &["wav_path"],
+        ),
+        tool_def(
+            "get_config",
+            "Read current config.json settings.",
+            json!({}),
+            &[],
+        ),
+        tool_def(
+            "update_config",
+            "Partially update config.json settings. Automatically syncs with the running GUI and WH_KEYBOARD_LL hook when live.",
+            json!({
+                "hotkey": { "type": "string", "description": "lctrl | rctrl | ctrl+shift+space | alt+space | f9" },
+                "left_handed": { "type": "boolean", "description": "true switches control key to Right Ctrl; false switches to Left Ctrl." },
+                "input_mode": { "type": "string", "description": "toggle | push_to_talk" },
+                "swallow_hotkey": { "type": "boolean" },
+                "auto_paste": { "type": "boolean" },
+                "restore_clipboard": { "type": "boolean" },
+                "sound_effects": { "type": "boolean" },
+                "show_hud": { "type": "boolean" },
+                "vad_enabled": { "type": "boolean" },
+                "vad_threshold": { "type": "number" },
+                "auto_stop_silence_ms": { "type": "integer" },
+                "max_record_seconds": { "type": "integer" },
+                "auto_unload_seconds": { "type": "integer" },
+                "selected_model_id": { "type": "string" },
+                "language": { "type": "string" },
+                "keywords_alpha": { "type": "number" },
+                "keywords_guard": { "type": "boolean" }
+            }),
+            &[],
+        ),
+        tool_def(
+            "get_vocab",
+            "Read current vocab.json terms, replacements, regex rules, and blocklist.",
+            json!({}),
+            &[],
+        ),
+        tool_def(
+            "edit_vocab",
+            "Add/remove prompt terms, literal replacements, or a regex rule in vocab.json and hot-reload inside the running GUI.",
+            json!({
+                "add_prompt_terms": { "type": "array", "items": { "type": "string" } },
+                "add_replacements": { "type": "object", "additionalProperties": { "type": "string" } },
+                "remove_replacements": { "type": "array", "items": { "type": "string" } },
+                "add_regex_rule": {
+                    "type": "object",
+                    "properties": {
+                        "pattern": { "type": "string" },
+                        "replacement": { "type": "string" },
+                        "flags": { "type": "string" }
+                    },
+                    "required": ["pattern", "replacement"]
+                }
+            }),
+            &[],
+        ),
+        tool_def(
+            "test_vocab",
+            "Preview how the current vocabulary rules post-process an input string.",
+            json!({
+                "text": { "type": "string", "description": "Sample raw ASR text to test." }
+            }),
+            &["text"],
+        ),
+        tool_def(
+            "get_history",
+            "Read the most recent lines from history.log.",
+            json!({
+                "limit": { "type": "integer", "description": "Maximum number of trailing lines to return (default: 20, max: 200)." }
+            }),
+            &[],
+        ),
+        tool_def(
+            "paste_text",
+            "Paste text into the last external foreground window via the elevated running GUI (handles UIPI + clipboard restore).",
+            json!({
+                "text": { "type": "string", "description": "Text to paste." },
+                "restore_clipboard": { "type": "boolean", "description": "Override restore_clipboard setting." }
+            }),
+            &["text"],
+        ),
+        tool_def(
+            "launch_gui",
+            "Launch CodeVoiceInput-Rust GUI (code-voice-input.exe) with Windows UAC elevation (runas) if not already running.",
+            json!({}),
+            &[],
+        ),
+    ]
+}
+
+fn apply_config_patch_local(cfg: &mut AppConfig, patch: &Value) -> Result<(), String> {
+    let Some(obj) = patch.as_object() else {
+        return Err("arguments must be a JSON object".to_string());
+    };
+    if let Some(v) = obj.get("left_handed").and_then(|v| v.as_bool()) {
+        cfg.left_handed = v;
+        if !obj.contains_key("hotkey") {
+            cfg.hotkey = if v { "rctrl".to_string() } else { "lctrl".to_string() };
+        }
+    }
+    if let Some(v) = obj.get("hotkey").and_then(|v| v.as_str()) {
+        let hk = v.trim().to_ascii_lowercase();
+        cfg.hotkey = hk.clone();
+        if !obj.contains_key("left_handed") {
+            if hk == "rctrl" {
+                cfg.left_handed = true;
+            } else if hk == "lctrl" {
+                cfg.left_handed = false;
+            }
+        }
+    }
+    if let Some(v) = obj.get("input_mode").and_then(|v| v.as_str()) {
+        cfg.input_mode = v.trim().to_ascii_lowercase();
+    }
+    if let Some(v) = obj.get("swallow_hotkey").and_then(|v| v.as_bool()) {
+        cfg.swallow_hotkey = v;
+    }
+    if let Some(v) = obj.get("auto_paste").and_then(|v| v.as_bool()) {
+        cfg.auto_paste = v;
+    }
+    if let Some(v) = obj.get("restore_clipboard").and_then(|v| v.as_bool()) {
+        cfg.restore_clipboard = v;
+    }
+    if let Some(v) = obj.get("sound_effects").and_then(|v| v.as_bool()) {
+        cfg.sound_effects = v;
+    }
+    if let Some(v) = obj.get("show_hud").and_then(|v| v.as_bool()) {
+        cfg.show_hud = v;
+    }
+    if let Some(v) = obj.get("vad_enabled").and_then(|v| v.as_bool()) {
+        cfg.vad_enabled = v;
+    }
+    if let Some(v) = obj.get("vad_threshold").and_then(|v| v.as_f64()) {
+        cfg.vad_threshold = v.clamp(0.05, 0.95);
+    }
+    if let Some(v) = obj.get("auto_stop_silence_ms").and_then(|v| v.as_u64()) {
+        cfg.auto_stop_silence_ms = v;
+    }
+    if let Some(v) = obj.get("max_record_seconds").and_then(|v| v.as_u64()) {
+        cfg.max_record_seconds = v;
+    }
+    if let Some(v) = obj.get("auto_unload_seconds").and_then(|v| v.as_u64()) {
+        cfg.auto_unload_seconds = v;
+    }
+    if let Some(v) = obj.get("selected_model_id").and_then(|v| v.as_str()) {
+        cfg.selected_model_id = v.trim().to_string();
+    }
+    if let Some(v) = obj.get("language").and_then(|v| v.as_str()) {
+        cfg.language = v.trim().to_string();
+    }
+    if let Some(v) = obj.get("keywords_alpha").and_then(|v| v.as_f64()) {
+        cfg.keywords_alpha = v.clamp(0.0, 10.0);
+    }
+    if let Some(v) = obj.get("keywords_guard").and_then(|v| v.as_bool()) {
+        cfg.keywords_guard = v;
+    }
+    Ok(())
+}
+
+fn ipc_or_err(root: &Path, op: &str, params: Value, timeout: Duration) -> Result<Value, String> {
+    match ipc::send_request(root, op, params, timeout) {
+        Ok(v) => Ok(v),
+        Err(IpcClientError::NotRunning) => {
+            Err("CodeVoiceInput GUI is not running. Call launch_gui first or start code-voice-input.exe.".to_string())
+        }
+        Err(IpcClientError::Error(e)) => Err(e),
+    }
+}
+
+fn call_tool(root: &Path, name: &str, args: &Value) -> Result<Value, String> {
+    match name {
+        "get_status" => match ipc::send_request(root, "get_status", json!({}), Duration::from_secs(3)) {
+            Ok(v) => Ok(v),
+            Err(IpcClientError::NotRunning) => {
+                let cfg = config::load_or_create_config(&root.join("config.json"));
+                let models_dir = root.join("models");
+                let has_vad = speech_asr::find_vad_file(&models_dir).is_some();
+                Ok(json!({
+                    "running": false,
+                    "mode": "standalone",
+                    "selected_model_id": cfg.selected_model_id,
+                    "hotkey": cfg.hotkey,
+                    "left_handed": cfg.left_handed,
+                    "input_mode": cfg.input_mode,
+                    "vad_file_present": has_vad,
+                }))
+            }
+            Err(IpcClientError::Error(e)) => Err(e),
+        },
+        "list_models" => {
+            let cfg = config::load_or_create_config(&root.join("config.json"));
+            let models_dir = root.join("models");
+            let items: Vec<Value> = MODEL_CATALOG
+                .iter()
+                .map(|m| {
+                    let file = speech_asr::resolve_model_file(&models_dir, m, &cfg.model_paths);
+                    json!({
+                        "id": m.id,
+                        "label": m.label,
+                        "size": m.size_label,
+                        "languages": m.languages,
+                        "supports_prompt": m.supports_prompt,
+                        "supports_keywords": m.supports_keywords,
+                        "prefer_cpu": m.prefer_cpu,
+                        "downloaded": file.is_some(),
+                        "path": file.map(|p| p.to_string_lossy().to_string()),
+                        "selected": cfg.selected_model_id == m.id,
+                    })
+                })
+                .collect();
+            Ok(json!({
+                "models": items,
+                "silero_vad_present": speech_asr::find_vad_file(&models_dir).is_some(),
+            }))
+        }
+        "load_model" => {
+            let model_id = args
+                .get("model_id")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "missing required parameter: model_id".to_string())?;
+            ipc_or_err(root, "load_model", json!({ "model_id": model_id }), Duration::from_secs(90))
+        }
+        "unload_model" => ipc_or_err(root, "unload_model", json!({}), Duration::from_secs(15)),
+        "start_recording" => ipc_or_err(root, "start_recording", json!({}), Duration::from_secs(10)),
+        "stop_recording" => {
+            let wait = args.get("wait").and_then(|v| v.as_bool()).unwrap_or(true);
+            ipc_or_err(root, "stop_recording", json!({ "wait": wait }), Duration::from_secs(95))
+        }
+        "cancel_recording" => ipc_or_err(root, "cancel_recording", json!({}), Duration::from_secs(10)),
+        "transcribe_wav" => {
+            let wav_str = args
+                .get("wav_path")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "missing required parameter: wav_path".to_string())?;
+            let wav_path = Path::new(wav_str);
+            if !wav_path.is_file() {
+                return Err(format!("WAV file not found: {wav_str}"));
+            }
+            let cfg = config::load_or_create_config(&root.join("config.json"));
+            let model_id = args
+                .get("model_id")
+                .and_then(|v| v.as_str())
+                .unwrap_or(&cfg.selected_model_id)
+                .to_string();
+            let use_vad = args.get("use_vad").and_then(|v| v.as_bool()).unwrap_or(cfg.vad_enabled);
+            let entry = speech_asr::find_catalog_entry(&model_id)
+                .ok_or_else(|| format!("unknown model_id: {model_id}"))?;
+            let model_path = speech_asr::resolve_model_file(&root.join("models"), entry, &cfg.model_paths)
+                .ok_or_else(|| format!("model not downloaded locally: {model_id}"))?;
+
+            let (raw_samples, dur) = audio_in::load_wav_mono_16k(wav_path)?;
+            let vocab = VocabManager::load_or_create(
+                &root.join("vocab.json"),
+                cfg.auto_scan_enabled,
+                &cfg.auto_scan_dirs,
+            );
+            let mut engine = SpeechAsrEngine::new(root)?;
+            let device = engine.load_model(&model_id, &model_path, &cfg.device)?;
+
+            let (speech_audio, vad_regions) = if use_vad && engine.has_vad() {
+                match engine.filter_audio_with_vad(&raw_samples, SAMPLE_RATE as i32, cfg.vad_threshold, 120) {
+                    Ok((filtered, regions)) => (filtered, Some(regions)),
+                    Err(_) => (
+                        audio_in::trim_silence(&raw_samples, SAMPLE_RATE, cfg.silence_rms_threshold),
+                        None,
+                    ),
+                }
+            } else {
+                (
+                    audio_in::trim_silence(&raw_samples, SAMPLE_RATE, cfg.silence_rms_threshold),
+                    None,
+                )
+            };
+
+            if speech_audio.is_empty() || vad_regions == Some(0) {
+                engine.unload_model();
+                return Ok(json!({
+                    "model_id": model_id,
+                    "device": device,
+                    "audio_sec": dur,
+                    "vad_regions": vad_regions,
+                    "raw_text": "",
+                    "text": "",
+                }));
+            }
+
+            let prompt = vocab.build_prompt();
+            let keywords = vocab.build_keywords();
+            let out = engine.transcribe(
+                &speech_audio,
+                SAMPLE_RATE as i32,
+                &cfg.language,
+                &prompt,
+                &keywords,
+                cfg.keywords_alpha,
+                cfg.keywords_guard,
+            )?;
+            let final_text = vocab.postprocess(&out.text);
+            engine.unload_model();
+            Ok(json!({
+                "model_id": model_id,
+                "device": device,
+                "audio_sec": dur,
+                "infer_ms": out.infer_ms,
+                "vad_regions": vad_regions,
+                "used_prompt": out.used_prompt,
+                "used_keywords": out.used_keywords,
+                "raw_text": out.text,
+                "text": final_text,
+            }))
+        }
+        "get_config" => {
+            let cfg = config::load_or_create_config(&root.join("config.json"));
+            serde_json::to_value(&cfg).map_err(|e| format!("failed to serialize config: {e}"))
+        }
+        "update_config" => match ipc::send_request(root, "update_config", args.clone(), Duration::from_secs(10)) {
+            Ok(v) => Ok(v),
+            Err(IpcClientError::NotRunning) => {
+                let path = root.join("config.json");
+                let mut cfg = config::load_or_create_config(&path);
+                apply_config_patch_local(&mut cfg, args)?;
+                config::save_config(&path, &cfg)?;
+                serde_json::to_value(&cfg).map_err(|e| format!("failed to serialize config: {e}"))
+            }
+            Err(IpcClientError::Error(e)) => Err(e),
+        },
+        "get_vocab" => {
+            let mgr = VocabManager::load_or_create(&root.join("vocab.json"), false, &[]);
+            serde_json::to_value(&mgr.data).map_err(|e| format!("failed to serialize vocab: {e}"))
+        }
+        "edit_vocab" => {
+            let path = root.join("vocab.json");
+            let mut mgr = VocabManager::load_or_create(&path, false, &[]);
+            if let Some(arr) = args.get("add_prompt_terms").and_then(|v| v.as_array()) {
+                for item in arr.iter().filter_map(|x| x.as_str()) {
+                    let t = item.trim();
+                    if !t.is_empty() && !mgr.data.initial_prompt_terms.iter().any(|e| e == t) {
+                        mgr.data.initial_prompt_terms.push(t.to_string());
+                    }
+                }
+            }
+            if let Some(map) = args.get("add_replacements").and_then(|v| v.as_object()) {
+                for (k, v) in map {
+                    if let Some(dst) = v.as_str() {
+                        mgr.data.replacements.insert(k.clone(), dst.to_string());
+                    }
+                }
+            }
+            if let Some(arr) = args.get("remove_replacements").and_then(|v| v.as_array()) {
+                for item in arr.iter().filter_map(|x| x.as_str()) {
+                    mgr.data.replacements.remove(item);
+                }
+            }
+            if let Some(rule) = args.get("add_regex_rule").and_then(|v| v.as_object()) {
+                let pattern = rule
+                    .get("pattern")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "add_regex_rule missing pattern".to_string())?;
+                let replacement = rule
+                    .get("replacement")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| "add_regex_rule missing replacement".to_string())?;
+                let flags = rule
+                    .get("flags")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                mgr.data.regex_replacements.push(RegexRule {
+                    pattern: pattern.to_string(),
+                    replacement: replacement.to_string(),
+                    flags,
+                });
+            }
+            mgr.rebuild_cache();
+            mgr.save()?;
+            let gui_reloaded = ipc::send_request(root, "reload_vocab", json!({}), Duration::from_secs(5))
+                .ok()
+                .is_some();
+            Ok(json!({
+                "saved": true,
+                "gui_reloaded": gui_reloaded,
+                "prompt_terms": mgr.data.initial_prompt_terms.len(),
+                "replacements": mgr.data.replacements.len(),
+                "regex_rules": mgr.data.regex_replacements.len(),
+            }))
+        }
+        "test_vocab" => {
+            let text = args
+                .get("text")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "missing required parameter: text".to_string())?;
+            let mgr = VocabManager::load_or_create(&root.join("vocab.json"), false, &[]);
+            let output = mgr.postprocess(text);
+            Ok(json!({
+                "input": text,
+                "output": output,
+                "changed": output != text.trim(),
+            }))
+        }
+        "get_history" => {
+            let limit = args
+                .get("limit")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(20)
+                .clamp(1, 200) as usize;
+            let log_path = root.join("history.log");
+            let lines: Vec<String> = fs::read_to_string(&log_path)
+                .map(|s| s.lines().map(|l| l.to_string()).collect())
+                .unwrap_or_default();
+            let start = lines.len().saturating_sub(limit);
+            Ok(json!({
+                "total_lines": lines.len(),
+                "lines": lines[start..].to_vec(),
+            }))
+        }
+        "paste_text" => {
+            let text = args
+                .get("text")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "missing required parameter: text".to_string())?;
+            let mut params = Map::new();
+            params.insert("text".to_string(), json!(text));
+            if let Some(rc) = args.get("restore_clipboard").and_then(|v| v.as_bool()) {
+                params.insert("restore_clipboard".to_string(), json!(rc));
+            }
+            ipc_or_err(root, "paste_text", Value::Object(params), Duration::from_secs(15))
+        }
+        "launch_gui" => {
+            if let Ok(status) = ipc::send_request(root, "get_status", json!({}), Duration::from_secs(2)) {
+                return Ok(json!({ "launched": false, "already_running": true, "status": status }));
+            }
+            let exe = root.join("code-voice-input.exe");
+            if !exe.is_file() {
+                return Err(format!("GUI executable not found: {}", exe.display()));
+            }
+            win32_io::launch_elevated_exe(&exe, root)?;
+            Ok(json!({ "launched": true, "already_running": false, "uac_prompted": true }))
+        }
+        other => Err(format!("unknown tool: {other}")),
+    }
+}
+
+fn handle_jsonrpc(root: &Path, req: &Value) -> Option<Value> {
+    let method = req.get("method").and_then(|v| v.as_str()).unwrap_or("");
+    let id = req.get("id").cloned();
+    // Notifications have no `id` and expect no response.
+    id.as_ref()?;
+
+    let params = req.get("params").cloned().unwrap_or_else(|| json!({}));
+    let response = match method {
+        "initialize" => {
+            let protocol = params
+                .get("protocolVersion")
+                .and_then(|v| v.as_str())
+                .unwrap_or("2024-11-05");
+            json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": {
+                    "protocolVersion": protocol,
+                    "capabilities": {
+                        "tools": {}
+                    },
+                    "serverInfo": {
+                        "name": SERVER_NAME,
+                        "version": SERVER_VERSION
+                    }
+                }
+            })
+        }
+        "ping" => json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": {}
+        }),
+        "tools/list" => json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": {
+                "tools": list_tools()
+            }
+        }),
+        "tools/call" => {
+            let name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
+            let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+            match call_tool(root, name, &args) {
+                Ok(val) => json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "result": {
+                        "content": [{
+                            "type": "text",
+                            "text": serde_json::to_string_pretty(&val).unwrap_or_else(|_| val.to_string())
+                        }],
+                        "isError": false
+                    }
+                }),
+                Err(err) => json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "result": {
+                        "content": [{
+                            "type": "text",
+                            "text": err
+                        }],
+                        "isError": true
+                    }
+                }),
+            }
+        }
+        _ => json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "error": {
+                "code": -32601,
+                "message": format!("Method not found: {method}")
+            }
+        }),
+    };
+    Some(response)
+}
+
+fn run_self_test(root: &Path) -> i32 {
+    let mut ok = true;
+    let init = handle_jsonrpc(
+        root,
+        &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2024-11-05" } }),
+    )
+    .expect("initialize response");
+    let init_ok = init["result"]["serverInfo"]["name"] == SERVER_NAME;
+    println!("[{}] initialize :: {:?}", if init_ok { "PASS" } else { "FAIL" }, init["result"]["serverInfo"]);
+    ok &= init_ok;
+
+    let tools_resp = handle_jsonrpc(
+        root,
+        &json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {} }),
+    )
+    .expect("tools/list response");
+    let tools_count = tools_resp["result"]["tools"].as_array().map(|a| a.len()).unwrap_or(0);
+    let tools_ok = tools_count == 16;
+    println!("[{}] tools/list :: count={tools_count}", if tools_ok { "PASS" } else { "FAIL" });
+    ok &= tools_ok;
+
+    for (idx, (name, args)) in [
+        ("get_status", json!({})),
+        ("list_models", json!({})),
+        ("get_config", json!({})),
+        ("test_vocab", json!({ "text": "縫着とピングとlead meと左聞き" })),
+        ("get_history", json!({ "limit": 5 })),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let resp = handle_jsonrpc(
+            root,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 10 + idx,
+                "method": "tools/call",
+                "params": { "name": name, "arguments": args }
+            }),
+        )
+        .expect("tool response");
+        let is_err = resp["result"]["isError"].as_bool().unwrap_or(true);
+        let text = resp["result"]["content"][0]["text"].as_str().unwrap_or("");
+        let extra_ok = if name == "test_vocab" {
+            text.contains("Nunchaku") && text.contains("PNG") && text.contains("README") && text.contains("左利き")
+        } else {
+            true
+        };
+        let passed = !is_err && extra_ok;
+        println!(
+            "[{}] tools/call {name} :: isError={is_err}, len={}",
+            if passed { "PASS" } else { "FAIL" },
+            text.len()
+        );
+        ok &= passed;
+    }
+
+    if ok {
+        println!("\nALL MCP SELF-TEST CHECKS PASSED");
+        0
+    } else {
+        eprintln!("\nMCP SELF-TEST FAILED");
+        1
+    }
+}
+
+fn main() {
+    let root = app_root();
+    if std::env::args().any(|a| a == "--self-test") {
+        std::process::exit(run_self_test(&root));
+    }
+
+    let stdin = io::stdin();
+    let stdout = io::stdout();
+    let mut out = stdout.lock();
+    for line_res in stdin.lock().lines() {
+        let Ok(line) = line_res else {
+            break;
+        };
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let req = match serde_json::from_str::<Value>(trimmed) {
+            Ok(v) => v,
+            Err(err) => {
+                let err_resp = json!({
+                    "jsonrpc": "2.0",
+                    "id": Value::Null,
+                    "error": {
+                        "code": -32700,
+                        "message": format!("Parse error: {err}")
+                    }
+                });
+                let _ = writeln!(out, "{err_resp}");
+                let _ = out.flush();
+                continue;
+            }
+        };
+        if let Some(resp) = handle_jsonrpc(&root, &req) {
+            if writeln!(out, "{resp}").is_err() || out.flush().is_err() {
+                break;
+            }
+        }
+    }
+}

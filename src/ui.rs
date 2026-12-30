@@ -13,6 +13,7 @@ use eframe::egui;
 use crate::audio_in::{self, AudioRecorder, SAMPLE_RATE};
 use crate::config::{self, AppConfig};
 use crate::hud::{FloatingHud, HudState};
+use crate::ipc::IpcServer;
 use crate::speech_asr::{
     find_catalog_entry, pull_model, resolve_model_file, resolve_speech_runtime, DeviceInfo,
     RuntimeBackend, SpeechAsrEngine, MODEL_CATALOG,
@@ -84,6 +85,8 @@ pub struct HistoryEntry {
     pub pasted: bool,
 }
 
+type IpcReply = Sender<Result<serde_json::Value, String>>;
+
 enum WorkerCmd {
     ToggleRecord,
     StartRecord,
@@ -95,6 +98,27 @@ enum WorkerCmd {
     UpdateConfig(AppConfig),
     UpdateVocab(crate::vocab::VocabData),
     RescanDirs,
+    IpcStartRecord(IpcReply),
+    IpcStopRecord {
+        wait: bool,
+        reply: IpcReply,
+    },
+    IpcCancelRecord(IpcReply),
+    IpcLoadModel {
+        model_id: String,
+        reply: IpcReply,
+    },
+    IpcUnloadModel(IpcReply),
+    IpcUpdateConfig {
+        patch: serde_json::Value,
+        reply: IpcReply,
+    },
+    IpcReloadVocab(IpcReply),
+    IpcPasteText {
+        text: String,
+        restore_clipboard: Option<bool>,
+        reply: IpcReply,
+    },
     Shutdown,
 }
 
@@ -123,6 +147,8 @@ struct SharedUiState {
     scanned_repos_count: usize,
     model_paths: BTreeMap<String, String>,
     history: Vec<HistoryEntry>,
+    cfg_sync_version: u64,
+    vocab_sync_version: u64,
 }
 
 fn append_history_log(path: &PathBuf, line: &str) {
@@ -344,6 +370,8 @@ pub struct VoiceInputGui {
     shutting_down: Arc<AtomicBool>,
     logo_tex: Option<egui::TextureHandle>,
     is_elevated: bool,
+    seen_cfg_sync: u64,
+    seen_vocab_sync: u64,
 }
 
 impl VoiceInputGui {
@@ -389,6 +417,8 @@ impl VoiceInputGui {
             scanned_repos_count: scanned_count,
             model_paths: cfg.model_paths.clone(),
             history: Vec::new(),
+            cfg_sync_version: 0,
+            vocab_sync_version: 0,
         }));
 
         let (cmd_tx, cmd_rx) = mpsc::channel::<WorkerCmd>();
@@ -440,6 +470,7 @@ impl VoiceInputGui {
             let shared_w = Arc::clone(&shared);
             let ctx_w = ctx.clone();
             let stop_w = Arc::clone(&shutting_down);
+            let cmd_tx_ipc = cmd_tx.clone();
             thread::Builder::new()
                 .name("SpeechWorker".into())
                 .spawn(move || {
@@ -452,6 +483,7 @@ impl VoiceInputGui {
                         recorder,
                         shared_w,
                         cmd_rx,
+                        cmd_tx_ipc,
                         ctx_w,
                         stop_w,
                     );
@@ -487,6 +519,8 @@ impl VoiceInputGui {
             shutting_down,
             logo_tex,
             is_elevated,
+            seen_cfg_sync: 0,
+            seen_vocab_sync: 0,
         }
     }
 
@@ -1508,7 +1542,20 @@ impl eframe::App for VoiceInputGui {
                 scanned_repos_count: 0,
                 model_paths: BTreeMap::new(),
                 history: Vec::new(),
+                cfg_sync_version: 0,
+                vocab_sync_version: 0,
             });
+
+        if snap.cfg_sync_version > self.seen_cfg_sync {
+            self.seen_cfg_sync = snap.cfg_sync_version;
+            self.cfg = config::load_or_create_config(&self.config_path);
+        }
+        if snap.vocab_sync_version > self.seen_vocab_sync {
+            self.seen_vocab_sync = snap.vocab_sync_version;
+            let mgr = VocabManager::load_or_create(&self.vocab_path, false, &[]);
+            self.vocab_editor = mgr.data;
+            self.preview_vocab.update_data(self.vocab_editor.clone());
+        }
 
         if snap.status == "recording" {
             ctx.request_repaint_after(Duration::from_millis(33));
@@ -1551,6 +1598,94 @@ impl eframe::App for VoiceInputGui {
 }
 
 #[allow(clippy::too_many_arguments)]
+fn apply_config_patch(cfg: &mut AppConfig, patch: &serde_json::Value) -> Result<(), String> {
+    let Some(obj) = patch.as_object() else {
+        return Err("config patch must be a JSON object".to_string());
+    };
+    if let Some(v) = obj.get("left_handed").and_then(|v| v.as_bool()) {
+        cfg.left_handed = v;
+        if !obj.contains_key("hotkey") {
+            cfg.hotkey = if v { "rctrl".to_string() } else { "lctrl".to_string() };
+        }
+    }
+    if let Some(v) = obj.get("hotkey").and_then(|v| v.as_str()) {
+        let hk = v.trim().to_ascii_lowercase();
+        cfg.hotkey = hk.clone();
+        if !obj.contains_key("left_handed") {
+            if hk == "rctrl" {
+                cfg.left_handed = true;
+            } else if hk == "lctrl" {
+                cfg.left_handed = false;
+            }
+        }
+    }
+    if let Some(v) = obj.get("input_mode").and_then(|v| v.as_str()) {
+        cfg.input_mode = v.trim().to_ascii_lowercase();
+    }
+    if let Some(v) = obj.get("swallow_hotkey").and_then(|v| v.as_bool()) {
+        cfg.swallow_hotkey = v;
+    }
+    if let Some(v) = obj.get("auto_paste").and_then(|v| v.as_bool()) {
+        cfg.auto_paste = v;
+    }
+    if let Some(v) = obj.get("restore_clipboard").and_then(|v| v.as_bool()) {
+        cfg.restore_clipboard = v;
+    }
+    if let Some(v) = obj.get("paste_delay_ms").and_then(|v| v.as_u64()) {
+        cfg.paste_delay_ms = v;
+    }
+    if let Some(v) = obj.get("restore_clipboard_delay_ms").and_then(|v| v.as_u64()) {
+        cfg.restore_clipboard_delay_ms = v;
+    }
+    if let Some(v) = obj.get("sound_effects").and_then(|v| v.as_bool()) {
+        cfg.sound_effects = v;
+    }
+    if let Some(v) = obj.get("show_hud").and_then(|v| v.as_bool()) {
+        cfg.show_hud = v;
+    }
+    if let Some(v) = obj.get("auto_stop_silence_ms").and_then(|v| v.as_u64()) {
+        cfg.auto_stop_silence_ms = v;
+    }
+    if let Some(v) = obj.get("max_record_seconds").and_then(|v| v.as_u64()) {
+        cfg.max_record_seconds = v;
+    }
+    if let Some(v) = obj.get("selected_model_id").and_then(|v| v.as_str()) {
+        cfg.selected_model_id = v.trim().to_string();
+    }
+    if let Some(v) = obj.get("device").and_then(|v| v.as_str()) {
+        cfg.device = v.trim().to_string();
+    }
+    if let Some(v) = obj.get("language").and_then(|v| v.as_str()) {
+        cfg.language = v.trim().to_string();
+    }
+    if let Some(v) = obj.get("vad_enabled").and_then(|v| v.as_bool()) {
+        cfg.vad_enabled = v;
+    }
+    if let Some(v) = obj.get("vad_threshold").and_then(|v| v.as_f64()) {
+        cfg.vad_threshold = v.clamp(0.05, 0.95);
+    }
+    if let Some(v) = obj.get("keywords_alpha").and_then(|v| v.as_f64()) {
+        cfg.keywords_alpha = v.clamp(0.0, 10.0);
+    }
+    if let Some(v) = obj.get("keywords_guard").and_then(|v| v.as_bool()) {
+        cfg.keywords_guard = v;
+    }
+    if let Some(v) = obj.get("auto_unload_seconds").and_then(|v| v.as_u64()) {
+        cfg.auto_unload_seconds = v;
+    }
+    if let Some(v) = obj.get("auto_scan_enabled").and_then(|v| v.as_bool()) {
+        cfg.auto_scan_enabled = v;
+    }
+    if let Some(arr) = obj.get("auto_scan_dirs").and_then(|v| v.as_array()) {
+        cfg.auto_scan_dirs = arr
+            .iter()
+            .filter_map(|x| x.as_str().map(|s| s.to_string()))
+            .collect();
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
 fn worker_loop(
     root: PathBuf,
     mut cfg: AppConfig,
@@ -1560,9 +1695,140 @@ fn worker_loop(
     mut recorder: AudioRecorder,
     shared: Arc<Mutex<SharedUiState>>,
     rx: Receiver<WorkerCmd>,
+    cmd_tx_ipc: Sender<WorkerCmd>,
     ctx: egui::Context,
     shutting_down: Arc<AtomicBool>,
 ) {
+    let elevated = win32_io::is_process_elevated();
+    let ipc_server = {
+        let shared_ipc = Arc::clone(&shared);
+        let tx_ipc = cmd_tx_ipc.clone();
+        match IpcServer::start(&root, elevated, move |op, params| match op {
+            "get_status" => {
+                let st = shared_ipc.lock().map_err(|_| "state lock poisoned".to_string())?;
+                Ok(serde_json::json!({
+                    "running": true,
+                    "elevated": elevated,
+                    "pid": std::process::id(),
+                    "status": st.status,
+                    "backend_badge": st.backend_badge,
+                    "library_version": st.library_version,
+                    "active_model_id": st.active_model_id,
+                    "active_device": st.active_device,
+                    "vad_available": st.vad_available,
+                    "target_window_title": st.target_window_title,
+                    "last_target_hwnd": format!("0x{:x}", st.last_target_hwnd),
+                    "last_text": st.last_text,
+                    "last_raw": st.last_raw,
+                    "last_audio_sec": st.last_audio_sec,
+                    "last_infer_ms": st.last_infer_ms,
+                    "last_vad_regions": st.last_vad_regions,
+                    "last_error": st.last_error,
+                    "scanned_repos_count": st.scanned_repos_count,
+                }))
+            }
+            "start_recording" => {
+                let (rtx, rrx) = mpsc::channel();
+                tx_ipc
+                    .send(WorkerCmd::IpcStartRecord(rtx))
+                    .map_err(|_| "worker unavailable".to_string())?;
+                rrx.recv_timeout(Duration::from_secs(10))
+                    .map_err(|_| "start_recording timed out".to_string())?
+            }
+            "stop_recording" => {
+                let wait = params.get("wait").and_then(|v| v.as_bool()).unwrap_or(true);
+                let (rtx, rrx) = mpsc::channel();
+                tx_ipc
+                    .send(WorkerCmd::IpcStopRecord { wait, reply: rtx })
+                    .map_err(|_| "worker unavailable".to_string())?;
+                rrx.recv_timeout(Duration::from_secs(90))
+                    .map_err(|_| "stop_recording timed out".to_string())?
+            }
+            "cancel_recording" => {
+                let (rtx, rrx) = mpsc::channel();
+                tx_ipc
+                    .send(WorkerCmd::IpcCancelRecord(rtx))
+                    .map_err(|_| "worker unavailable".to_string())?;
+                rrx.recv_timeout(Duration::from_secs(10))
+                    .map_err(|_| "cancel_recording timed out".to_string())?
+            }
+            "load_model" => {
+                let model_id = params
+                    .get("model_id")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string())
+                    .ok_or_else(|| "missing model_id".to_string())?;
+                let (rtx, rrx) = mpsc::channel();
+                tx_ipc
+                    .send(WorkerCmd::IpcLoadModel { model_id, reply: rtx })
+                    .map_err(|_| "worker unavailable".to_string())?;
+                rrx.recv_timeout(Duration::from_secs(90))
+                    .map_err(|_| "load_model timed out".to_string())?
+            }
+            "unload_model" => {
+                let (rtx, rrx) = mpsc::channel();
+                tx_ipc
+                    .send(WorkerCmd::IpcUnloadModel(rtx))
+                    .map_err(|_| "worker unavailable".to_string())?;
+                rrx.recv_timeout(Duration::from_secs(15))
+                    .map_err(|_| "unload_model timed out".to_string())?
+            }
+            "update_config" => {
+                let (rtx, rrx) = mpsc::channel();
+                tx_ipc
+                    .send(WorkerCmd::IpcUpdateConfig {
+                        patch: params,
+                        reply: rtx,
+                    })
+                    .map_err(|_| "worker unavailable".to_string())?;
+                rrx.recv_timeout(Duration::from_secs(10))
+                    .map_err(|_| "update_config timed out".to_string())?
+            }
+            "reload_vocab" => {
+                let (rtx, rrx) = mpsc::channel();
+                tx_ipc
+                    .send(WorkerCmd::IpcReloadVocab(rtx))
+                    .map_err(|_| "worker unavailable".to_string())?;
+                rrx.recv_timeout(Duration::from_secs(10))
+                    .map_err(|_| "reload_vocab timed out".to_string())?
+            }
+            "paste_text" => {
+                let text = params
+                    .get("text")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string())
+                    .ok_or_else(|| "missing text".to_string())?;
+                let restore_clipboard = params.get("restore_clipboard").and_then(|v| v.as_bool());
+                let (rtx, rrx) = mpsc::channel();
+                tx_ipc
+                    .send(WorkerCmd::IpcPasteText {
+                        text,
+                        restore_clipboard,
+                        reply: rtx,
+                    })
+                    .map_err(|_| "worker unavailable".to_string())?;
+                rrx.recv_timeout(Duration::from_secs(15))
+                    .map_err(|_| "paste_text timed out".to_string())?
+            }
+            other => Err(format!("unknown IPC op: {other}")),
+        }) {
+            Ok(srv) => {
+                append_history_log(
+                    &log_path,
+                    &format!(
+                        "IPC server listening on 127.0.0.1:{} (elevated={elevated})",
+                        srv.endpoint.port
+                    ),
+                );
+                Some(srv)
+            }
+            Err(e) => {
+                append_history_log(&log_path, &format!("ERROR starting IPC server: {e}"));
+                None
+            }
+        }
+    };
+
     let hud = FloatingHud::start().ok();
     let models_dir = root.join("models");
     let mut engine = match SpeechAsrEngine::new(&root) {
@@ -2134,6 +2400,200 @@ fn worker_loop(
                     ctx.request_repaint();
                 }
             }
+            Ok(WorkerCmd::IpcStartRecord(reply)) => {
+                if recorder.is_recording() {
+                    let _ = reply.send(Ok(serde_json::json!({ "status": "already_recording" })));
+                } else {
+                    refresh_target_window(&mut last_external_hwnd, &shared);
+                    handle_start(
+                        &mut recorder,
+                        &cfg,
+                        &shared,
+                        &ctx,
+                        &hud,
+                        &mut record_started_at,
+                        &mut speech_detected,
+                        &mut silence_since,
+                    );
+                    last_activity = Instant::now();
+                    if recorder.is_recording() {
+                        let _ = reply.send(Ok(serde_json::json!({ "status": "recording" })));
+                    } else {
+                        let err = shared
+                            .lock()
+                            .map(|s| s.last_error.clone())
+                            .unwrap_or_else(|_| "failed to start recording".to_string());
+                        let _ = reply.send(Err(err));
+                    }
+                }
+            }
+            Ok(WorkerCmd::IpcStopRecord { wait, reply }) => {
+                if !recorder.is_recording() {
+                    let _ = reply.send(Ok(serde_json::json!({ "status": "not_recording" })));
+                } else {
+                    finish_recording(
+                        &mut recorder,
+                        &mut engine,
+                        &cfg,
+                        &mut vocab,
+                        &shared,
+                        &log_path,
+                        &ctx,
+                        &hud,
+                        last_external_hwnd,
+                        &mut record_started_at,
+                        &mut speech_detected,
+                        &mut silence_since,
+                    );
+                    last_activity = Instant::now();
+                    if wait {
+                        let val = shared
+                            .lock()
+                            .map(|st| {
+                                serde_json::json!({
+                                    "status": st.status,
+                                    "text": st.last_text,
+                                    "raw_text": st.last_raw,
+                                    "audio_sec": st.last_audio_sec,
+                                    "infer_ms": st.last_infer_ms,
+                                    "vad_regions": st.last_vad_regions,
+                                    "error": st.last_error,
+                                })
+                            })
+                            .unwrap_or_else(|_| serde_json::json!({ "status": "ready" }));
+                        let _ = reply.send(Ok(val));
+                    } else {
+                        let _ = reply.send(Ok(serde_json::json!({ "status": "stopped" })));
+                    }
+                }
+            }
+            Ok(WorkerCmd::IpcCancelRecord(reply)) => {
+                if recorder.is_recording() {
+                    let _ = recorder.stop();
+                    win32_io::set_recording_state(false);
+                    record_started_at = None;
+                    speech_detected = false;
+                    silence_since = None;
+                    if let Ok(mut st) = shared.lock() {
+                        st.status = if engine.as_ref().map(|e| e.is_loaded()).unwrap_or(false) {
+                            "ready".to_string()
+                        } else {
+                            "unloaded".to_string()
+                        };
+                    }
+                    if let Some(h) = &hud {
+                        h.hide();
+                    }
+                    ctx.request_repaint();
+                    let _ = reply.send(Ok(serde_json::json!({ "status": "cancelled" })));
+                } else {
+                    let _ = reply.send(Ok(serde_json::json!({ "status": "not_recording" })));
+                }
+            }
+            Ok(WorkerCmd::IpcLoadModel { model_id, reply }) => {
+                load_selected(&mut engine, &cfg, &model_id, &shared, &log_path, &ctx);
+                last_activity = Instant::now();
+                let res = shared
+                    .lock()
+                    .map(|st| {
+                        if st.active_model_id.as_deref() == Some(model_id.as_str()) {
+                            Ok(serde_json::json!({
+                                "status": st.status,
+                                "active_model_id": st.active_model_id,
+                                "active_device": st.active_device,
+                                "backend_badge": st.backend_badge,
+                            }))
+                        } else {
+                            Err(if st.last_error.is_empty() {
+                                format!("failed to load model {model_id}")
+                            } else {
+                                st.last_error.clone()
+                            })
+                        }
+                    })
+                    .unwrap_or_else(|_| Err("state lock error".to_string()));
+                let _ = reply.send(res);
+            }
+            Ok(WorkerCmd::IpcUnloadModel(reply)) => {
+                if recorder.is_recording() {
+                    let _ = reply.send(Err("cannot unload model while recording".to_string()));
+                } else if let Some(eng) = engine.as_mut() {
+                    eng.unload_model();
+                    let badge = eng.backend.badge_text(None);
+                    if let Ok(mut st) = shared.lock() {
+                        st.status = "unloaded".to_string();
+                        st.active_model_id = None;
+                        st.active_device = None;
+                        st.model_caps = (false, false, false);
+                        st.backend_badge = badge;
+                    }
+                    append_history_log(&log_path, "Model unloaded via MCP (VRAM freed)");
+                    ctx.request_repaint();
+                    let _ = reply.send(Ok(serde_json::json!({ "status": "unloaded" })));
+                } else {
+                    let _ = reply.send(Err("engine unavailable".to_string()));
+                }
+            }
+            Ok(WorkerCmd::IpcUpdateConfig { patch, reply }) => {
+                match apply_config_patch(&mut cfg, &patch) {
+                    Ok(()) => {
+                        let _ = config::save_config(&cfg_path, &cfg);
+                        win32_io::update_hook_config(&cfg.hotkey, &cfg.input_mode, cfg.swallow_hotkey);
+                        if !cfg.show_hud {
+                            if let Some(h) = &hud {
+                                h.hide();
+                            }
+                        }
+                        if cfg.auto_scan_enabled {
+                            vocab.rescan_dirs(&cfg.auto_scan_dirs);
+                        } else {
+                            vocab.scanned_repos.clear();
+                        }
+                        if let Ok(mut st) = shared.lock() {
+                            st.scanned_repos_count = vocab.scanned_repos.len();
+                            st.cfg_sync_version = st.cfg_sync_version.wrapping_add(1);
+                        }
+                        ctx.request_repaint();
+                        let val = serde_json::to_value(&cfg).unwrap_or(serde_json::Value::Null);
+                        let _ = reply.send(Ok(val));
+                    }
+                    Err(e) => {
+                        let _ = reply.send(Err(e));
+                    }
+                }
+            }
+            Ok(WorkerCmd::IpcReloadVocab(reply)) => {
+                let reloaded = vocab.reload_if_changed();
+                if let Ok(mut st) = shared.lock() {
+                    st.vocab_sync_version = st.vocab_sync_version.wrapping_add(1);
+                }
+                ctx.request_repaint();
+                let _ = reply.send(Ok(serde_json::json!({
+                    "reloaded": reloaded,
+                    "prompt_terms": vocab.data.initial_prompt_terms.len(),
+                    "replacements": vocab.data.replacements.len(),
+                    "regex_rules": vocab.data.regex_replacements.len(),
+                })));
+            }
+            Ok(WorkerCmd::IpcPasteText {
+                text,
+                restore_clipboard,
+                reply,
+            }) => {
+                refresh_target_window(&mut last_external_hwnd, &shared);
+                let restore = restore_clipboard.unwrap_or(cfg.restore_clipboard);
+                let ok = win32_io::paste_text_to_target(
+                    &text,
+                    last_external_hwnd,
+                    restore,
+                    cfg.paste_delay_ms,
+                    cfg.restore_clipboard_delay_ms,
+                );
+                let _ = reply.send(Ok(serde_json::json!({
+                    "pasted": ok,
+                    "target_hwnd": format!("0x{last_external_hwnd:x}"),
+                })));
+            }
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 if recorder.is_recording() {
                     let rms = recorder.current_rms();
@@ -2222,6 +2682,9 @@ fn worker_loop(
     }
     if let Some(mut h) = hud {
         h.stop();
+    }
+    if let Some(mut srv) = ipc_server {
+        srv.stop();
     }
     if let Some(mut eng) = engine {
         eng.unload_model();

@@ -5,6 +5,7 @@
 /config.json
 /vocab.json
 /history.log
+/ipc.json
 *.log
 *.tmp
 反省文/

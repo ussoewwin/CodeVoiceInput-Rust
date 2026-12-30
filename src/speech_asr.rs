@@ -313,6 +313,17 @@ fn collect_gguf_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+pub fn find_vad_file(models_dir: &Path) -> Option<PathBuf> {
+    let mut files = Vec::new();
+    collect_gguf_files(models_dir, &mut files);
+    files.into_iter().find(|p| {
+        p.file_name()
+            .and_then(|s| s.to_str())
+            .map(|s| s.to_ascii_lowercase().contains("silero-vad"))
+            .unwrap_or(false)
+    })
+}
+
 pub fn resolve_model_file(
     models_dir: &Path,
     entry: &ModelCatalogEntry,

@@ -54,14 +54,17 @@ fn main() {
             .status()
             .expect("failed to execute rc.exe");
         assert!(status.success(), "rc.exe failed with status: {status}");
-        println!("cargo:rustc-link-arg-bins={}", out_res.display());
+        println!(
+            "cargo:rustc-link-arg-bin=code-voice-input={}",
+            out_res.display()
+        );
 
         if env::var("CODEVOICE_SKIP_UAC_MANIFEST").as_deref() != Ok("1") {
             let manifest_path = assets_dir.join("app.manifest");
-            println!("cargo:rustc-link-arg-bins=/MANIFEST:EMBED");
-            println!("cargo:rustc-link-arg-bins=/MANIFESTUAC:NO");
+            println!("cargo:rustc-link-arg-bin=code-voice-input=/MANIFEST:EMBED");
+            println!("cargo:rustc-link-arg-bin=code-voice-input=/MANIFESTUAC:NO");
             println!(
-                "cargo:rustc-link-arg-bins=/MANIFESTINPUT:{}",
+                "cargo:rustc-link-arg-bin=code-voice-input=/MANIFESTINPUT:{}",
                 manifest_path.display()
             );
         }

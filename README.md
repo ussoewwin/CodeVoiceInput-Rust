@@ -137,7 +137,50 @@ git clone https://github.com/ussoewwin/CodeVoiceInput-Rust.git
 cd CodeVoiceInput-Rust
 cargo build --release
 copy target\release\code-voice-input.exe .\code-voice-input.exe
+copy target\release\code-voice-input-mcp.exe .\code-voice-input-mcp.exe
 ```
+
+## MCP Server (Stdio Integration)
+
+`code-voice-input-mcp.exe` is a standalone, non-elevated native Rust stdio **Model Context Protocol (MCP)** server (`JSON-RPC 2.0`, `2024-11-05` / `2025-03-26`).
+
+- When the elevated GUI (`code-voice-input.exe`) is running, it bridges live recording, model switching, config updates, vocabulary reloads, and UIPI-safe pasting over an authenticated loopback NDJSON IPC socket (`127.0.0.1:0`, token stored in `ipc.json`).
+- When the GUI is closed, standalone tools (`get_status`, `list_models`, `get_config`, `update_config`, `get_vocab`, `edit_vocab`, `test_vocab`, `get_history`, `transcribe_wav`, `launch_gui`) continue to work directly.
+
+### Client Configuration (`mcp_config.json`)
+
+```json
+{
+  "mcpServers": {
+    "code_voice_input": {
+      "command": "D:\\USERFILES\\CodeVoiceInput-Rust\\code-voice-input-mcp.exe",
+      "args": [],
+      "type": "stdio"
+    }
+  }
+}
+```
+
+### Exposed Tools (16)
+
+| Tool | Mode | Description |
+|---|---|---|
+| `get_status` | Live / Standalone | Active state, elevation, model, backend, VAD, target window, last result |
+| `list_models` | Standalone | Catalog models, local GGUF status, sizes, capabilities, Silero VAD presence |
+| `load_model` | Live GUI | Load a downloaded ASR model into the running GUI |
+| `unload_model` | Live GUI | Unload active model to release VRAM |
+| `start_recording` | Live GUI | Start microphone capture |
+| `stop_recording` | Live GUI | Stop capture and optionally wait for transcription & auto-paste result |
+| `cancel_recording` | Live GUI | Cancel active capture without transcribing |
+| `transcribe_wav` | Standalone | Transcribe a local WAV (16-bit PCM / 32-bit float) with CUDA/CPU + VAD + vocab |
+| `get_config` | Standalone | Read `config.json` |
+| `update_config` | Live / Standalone | Partially patch `config.json` (syncs live GUI + `WH_KEYBOARD_LL` hook) |
+| `get_vocab` | Standalone | Read `vocab.json` |
+| `edit_vocab` | Live / Standalone | Add/remove prompt terms, replacements, or regex rule and hot-reload GUI |
+| `test_vocab` | Standalone | Preview vocabulary post-processing on sample text |
+| `get_history` | Standalone | Return recent lines from `history.log` |
+| `paste_text` | Live GUI | Paste text into last external window via elevated GUI |
+| `launch_gui` | Standalone | Launch `code-voice-input.exe` with UAC elevation (`runas`) |
 
 ## CLI Diagnostics
 
@@ -155,7 +198,10 @@ copy target\release\code-voice-input.exe .\code-voice-input.exe
 
 | File | Responsibility |
 |---|---|
-| `src/main.rs` | Entrypoint, single-instance mutex, `devices` CLI, and 9-check `--self-test` |
+| `src/lib.rs` | Shared library crate exporting core modules to both GUI and MCP binaries |
+| `src/main.rs` | GUI entrypoint, single-instance mutex, `devices` CLI, and 9-check `--self-test` |
+| `src/mcp_main.rs` | Non-elevated native Rust stdio MCP server (`code-voice-input-mcp.exe`, 16 tools) |
+| `src/ipc.rs` | Authenticated loopback NDJSON IPC (`127.0.0.1:0`, `ipc.json`) |
 | `src/ui.rs` | Native `eframe`/`egui` 4-tab GUI, background worker thread, auto-paste & VRAM management |
 | `src/speech_asr.rs` | `speech.dll` C ABI binding, CUDA FlashAttention / CPU / Vulkan routing, Silero VAD v6.2, model downloader |
 | `src/audio_in.rs` | Native `winmm.dll` 16 kHz mono PCM capture (`CALLBACK_EVENT`), live RMS/waveform, silence trimming |

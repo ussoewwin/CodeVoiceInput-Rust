@@ -138,7 +138,50 @@ git clone https://github.com/ussoewwin/CodeVoiceInput-Rust.git
 cd CodeVoiceInput-Rust
 cargo build --release
 copy target\release\code-voice-input.exe .\code-voice-input.exe
+copy target\release\code-voice-input-mcp.exe .\code-voice-input-mcp.exe
 ```
+
+## MCP サーバー（stdio 連携）
+
+`code-voice-input-mcp.exe` は、通常権限で動作するネイティブ Rust 製 stdio **Model Context Protocol (MCP)** サーバー（`JSON-RPC 2.0`、`2024-11-05` / `2025-03-26`）です。
+
+- 管理者権限 GUI（`code-voice-input.exe`）起動中は、認証付きローカルループバック NDJSON IPC（`127.0.0.1:0`、`ipc.json`）経由で録音制御・モデル切替・設定変更・辞書リロード・UIPI 対応貼り付けを連携します。
+- GUI 未起動時でも、スタンドアロンツール（`get_status` / `list_models` / `get_config` / `update_config` / `get_vocab` / `edit_vocab` / `test_vocab` / `get_history` / `transcribe_wav` / `launch_gui`）はそのまま動作します。
+
+### クライアント設定例（`mcp_config.json`）
+
+```json
+{
+  "mcpServers": {
+    "code_voice_input": {
+      "command": "D:\\USERFILES\\CodeVoiceInput-Rust\\code-voice-input-mcp.exe",
+      "args": [],
+      "type": "stdio"
+    }
+  }
+}
+```
+
+### 提供ツール（16 種）
+
+| ツール | 動作形態 | 説明 |
+|---|---|---|
+| `get_status` | 連携 / 単体 | 稼働状態・管理者権限・モデル・推論経路・VAD・入力先・最新結果を取得 |
+| `list_models` | 単体 | 対応モデル一覧・ローカル取得状況・サイズ・対応機能を一覧表示 |
+| `load_model` | GUI 連携 | ダウンロード済み ASR モデルを GUI へロード |
+| `unload_model` | GUI 連携 | 実行中モデルをアンロードして VRAM 解放 |
+| `start_recording` | GUI 連携 | マイク録音を開始 |
+| `stop_recording` | GUI 連携 | 録音停止し、変換・自動入力結果の待機返却に対応 |
+| `cancel_recording` | GUI 連携 | 変換せず録音をキャンセル |
+| `transcribe_wav` | 単体 | ローカル WAV（16bit PCM / 32bit float）を CUDA/CPU + VAD + 辞書で直接変換 |
+| `get_config` | 単体 | `config.json` を読取 |
+| `update_config` | 連携 / 単体 | `config.json` を部分更新（起動中は GUI・ホットキーフックへ即時反映） |
+| `get_vocab` | 単体 | `vocab.json` を読取 |
+| `edit_vocab` | 連携 / 単体 | ヒント語・置換ルール・正規表現を追加／削除し GUI へホットリロード |
+| `test_vocab` | 単体 | 任意テキストに対する辞書後処理結果をプレビュー |
+| `get_history` | 単体 | `history.log` の最新行を取得 |
+| `paste_text` | GUI 連携 | 昇格済み GUI 経由で直前の外部ウィンドウへ貼り付け |
+| `launch_gui` | 単体 | `code-voice-input.exe` を UAC 昇格（`runas`）付きで起動 |
 
 ## CLI 診断コマンド
 
@@ -156,7 +199,10 @@ copy target\release\code-voice-input.exe .\code-voice-input.exe
 
 | ファイル | 役割 |
 |---|---|
-| `src/main.rs` | エントリポイント、単一インスタンス Mutex、`devices`、9 項目 `--self-test` |
+| `src/lib.rs` | GUI / MCP 両バイナリ共通のライブラリクレート |
+| `src/main.rs` | GUI エントリポイント、単一インスタンス Mutex、`devices`、9 項目 `--self-test` |
+| `src/mcp_main.rs` | 通常権限ネイティブ Rust stdio MCP サーバー（`code-voice-input-mcp.exe`、16 ツール） |
+| `src/ipc.rs` | 認証付きローカルループバック NDJSON IPC（`127.0.0.1:0`、`ipc.json`） |
 | `src/ui.rs` | `eframe`/`egui` 4 タブ GUI、バックグラウンドワーカー、自動入力・VRAM 管理 |
 | `src/speech_asr.rs` | `speech.dll` C API バインディング、CUDA FlashAttention / CPU / Vulkan ルーティング、Silero VAD v6.2、モデル DL |
 | `src/audio_in.rs` | ネイティブ `winmm.dll` 16kHz モノラル録音（`CALLBACK_EVENT`）、RMS・波形、無音トリミング |

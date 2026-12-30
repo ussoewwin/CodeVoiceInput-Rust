@@ -373,3 +373,103 @@ pub fn trim_silence(samples: &[f32], sample_rate: u32, rms_threshold: f32) -> Ve
         _ => samples.to_vec(),
     }
 }
+
+/// Load a standard RIFF/WAVE file (16-bit PCM or 32-bit IEEE float), downmix to mono,
+/// and linearly resample to 16 kHz.
+pub fn load_wav_mono_16k(path: &std::path::Path) -> Result<(Vec<f32>, f32), String> {
+    let data = std::fs::read(path).map_err(|e| format!("failed to read WAV {}: {e}", path.display()))?;
+    if data.len() < 44 || &data[0..4] != b"RIFF" || &data[8..12] != b"WAVE" {
+        return Err("invalid WAV header (expected RIFF/WAVE)".to_string());
+    }
+
+    let mut pos = 12usize;
+    let mut audio_format: u16 = 0;
+    let mut num_channels: u16 = 0;
+    let mut src_rate: u32 = 0;
+    let mut bits_per_sample: u16 = 0;
+    let mut pcm_bytes: Option<&[u8]> = None;
+
+    while pos + 8 <= data.len() {
+        let id = &data[pos..pos + 4];
+        let size = u32::from_le_bytes([data[pos + 4], data[pos + 5], data[pos + 6], data[pos + 7]]) as usize;
+        pos += 8;
+        let end = pos.saturating_add(size).min(data.len());
+        if id == b"fmt " && end - pos >= 16 {
+            audio_format = u16::from_le_bytes([data[pos], data[pos + 1]]);
+            num_channels = u16::from_le_bytes([data[pos + 2], data[pos + 3]]);
+            src_rate = u32::from_le_bytes([data[pos + 4], data[pos + 5], data[pos + 6], data[pos + 7]]);
+            bits_per_sample = u16::from_le_bytes([data[pos + 14], data[pos + 15]]);
+        } else if id == b"data" {
+            pcm_bytes = Some(&data[pos..end]);
+        }
+        pos = end + (size & 1);
+    }
+
+    let raw = pcm_bytes.ok_or_else(|| "WAV missing data chunk".to_string())?;
+    if num_channels == 0 || src_rate == 0 {
+        return Err("invalid WAV fmt chunk (channels or sample rate is 0)".to_string());
+    }
+
+    let ch = num_channels as usize;
+    let mono: Vec<f32> = match (audio_format, bits_per_sample) {
+        (1, 16) => {
+            let frame_bytes = ch * 2;
+            raw.chunks_exact(frame_bytes)
+                .map(|frame| {
+                    let mut sum = 0.0f32;
+                    for c in 0..ch {
+                        let s = i16::from_le_bytes([frame[c * 2], frame[c * 2 + 1]]);
+                        sum += s as f32 / 32768.0;
+                    }
+                    sum / ch as f32
+                })
+                .collect()
+        }
+        (3, 32) => {
+            let frame_bytes = ch * 4;
+            raw.chunks_exact(frame_bytes)
+                .map(|frame| {
+                    let mut sum = 0.0f32;
+                    for c in 0..ch {
+                        let f = f32::from_le_bytes([
+                            frame[c * 4],
+                            frame[c * 4 + 1],
+                            frame[c * 4 + 2],
+                            frame[c * 4 + 3],
+                        ]);
+                        sum += if f.is_finite() { f } else { 0.0 };
+                    }
+                    sum / ch as f32
+                })
+                .collect()
+        }
+        _ => {
+            return Err(format!(
+                "unsupported WAV format (format={audio_format}, bits={bits_per_sample}); expected 16-bit PCM or 32-bit float"
+            ));
+        }
+    };
+
+    if mono.is_empty() {
+        return Err("WAV contains no audio samples".to_string());
+    }
+
+    let resampled = if src_rate == SAMPLE_RATE {
+        mono
+    } else {
+        let ratio = src_rate as f64 / SAMPLE_RATE as f64;
+        let out_len = ((mono.len() as f64) / ratio).round().max(1.0) as usize;
+        let mut out = Vec::with_capacity(out_len);
+        for i in 0..out_len {
+            let src_pos = i as f64 * ratio;
+            let idx = src_pos.floor() as usize;
+            let frac = (src_pos - idx as f64) as f32;
+            let a = mono[idx.min(mono.len() - 1)];
+            let b = mono[(idx + 1).min(mono.len() - 1)];
+            out.push(a + (b - a) * frac);
+        }
+        out
+    };
+    let dur = resampled.len() as f32 / SAMPLE_RATE as f32;
+    Ok((resampled, dur))
+}

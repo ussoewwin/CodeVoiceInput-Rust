@@ -13,6 +13,20 @@
 
 ---
 
+## v1.1.0 — 2026-12-30
+
+### MCP サーバー・認証付きローカル IPC
+- 共通ロジックをライブラリクレート（`src/lib.rs`）へ整理し、2 バイナリ構成へ拡張（追加クレート依存ゼロ）：
+  - `code-voice-input.exe`: 管理者権限 GUI（`requireAdministrator` マニフェストおよびマルチサイズ `.exe` アイコンを `cargo:rustc-link-arg-bin=code-voice-input=...` で限定適用）。
+  - `code-voice-input-mcp.exe`: 通常権限で動作するネイティブ Rust 製 stdio **Model Context Protocol (MCP)** サーバー（`JSON-RPC 2.0`、`2024-11-05` / `2025-03-26`）。
+- 認証付きローカルループバック NDJSON IPC（`src/ipc.rs`、`127.0.0.1:0`、非 HTTP・起動毎ランダムトークンを `.gitignore` 対象の `ipc.json` へ保存）を実装し、通常権限 MCP サーバーから管理者権限 GUI への安全な操作連携を実現。
+- 16 個の MCP ツール（`get_status` / `list_models` / `load_model` / `unload_model` / `start_recording` / `stop_recording` / `cancel_recording` / `transcribe_wav` / `get_config` / `update_config` / `get_vocab` / `edit_vocab` / `test_vocab` / `get_history` / `paste_text` / `launch_gui`）を提供（GUI 未起動時も単体ツールは動作）。
+- `transcribe_wav` 向けに純 Rust 製 RIFF/WAVE ローダー（`audio_in::load_wav_mono_16k`、16bit PCM / 32bit float・モノラル化・16 kHz リサンプル）を追加。
+- IPC 経由の設定変更・辞書編集を GUI 表示と双方向同期（`cfg_sync_version` / `vocab_sync_version`）。
+- `code-voice-input-mcp.exe --self-test` および IPC 往復／トークン認証の単体テストを追加。
+
+---
+
 ## [v1.0.0](releases/v1.0.0.md) — 2026-12-30
 
 プログラミング・技術文書・ローカル AI 開発向けに設計された、Python 依存ゼロ・100% ネイティブ Rust（`eframe`/`egui`）製 Windows 常駐音声入力ツール **CodeVoiceInput-Rust** の初回公開リリースです。
