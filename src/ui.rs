@@ -115,6 +115,7 @@ enum WorkerCmd {
         reply: IpcReply,
     },
     IpcReloadVocab(IpcReply),
+    IpcRescanDirs(IpcReply),
     IpcPasteText {
         text: String,
         restore_clipboard: Option<bool>,
@@ -1891,6 +1892,14 @@ fn worker_loop(
                 rrx.recv_timeout(Duration::from_secs(10))
                     .map_err(|_| "reload_vocab timed out".to_string())?
             }
+            "rescan_dirs" => {
+                let (rtx, rrx) = mpsc::channel();
+                tx_ipc
+                    .send(WorkerCmd::IpcRescanDirs(rtx))
+                    .map_err(|_| "worker unavailable".to_string())?;
+                rrx.recv_timeout(Duration::from_secs(15))
+                    .map_err(|_| "rescan_dirs timed out".to_string())?
+            }
             "paste_text" => {
                 let text = params
                     .get("text")
@@ -2280,10 +2289,16 @@ fn worker_loop(
                     Some(n) => format!(", vad={n}"),
                     None => String::new(),
                 };
+                let raw_trimmed = out.text.trim();
+                let raw_log = if !raw_trimmed.is_empty() && raw_trimmed != final_text {
+                    format!(" | RAW: {raw_trimmed}")
+                } else {
+                    String::new()
+                };
                 append_history_log(
                     log_path,
                     &format!(
-                        "OK ({dur:.2}s, {:.0}ms, paste={pasted}, target=0x{target_hwnd:x}{vad_log}): {final_text}",
+                        "OK ({dur:.2}s, {:.0}ms, paste={pasted}, target=0x{target_hwnd:x}{vad_log}): {final_text}{raw_log}",
                         out.infer_ms
                     ),
                 );
@@ -2667,6 +2682,7 @@ fn worker_loop(
                             st.vad_enabled = cfg.vad_enabled;
                             st.auto_paste = cfg.auto_paste;
                             st.show_hud = cfg.show_hud;
+                            st.minimize_to_tray = cfg.minimize_to_tray;
                             st.auto_stop_silence_ms = cfg.auto_stop_silence_ms;
                             st.selected_model_id = cfg.selected_model_id.clone();
                             st.cfg_sync_version = st.cfg_sync_version.wrapping_add(1);
@@ -2693,6 +2709,28 @@ fn worker_loop(
                     "replacements": vocab.data.replacements.len(),
                     "regex_rules": vocab.data.regex_replacements.len(),
                     "blocklist": vocab.data.hallucination_blocklist.len(),
+                })));
+            }
+            Ok(WorkerCmd::IpcRescanDirs(reply)) => {
+                let disk_cfg = config::load_or_create_config(&cfg_path);
+                cfg.auto_scan_enabled = disk_cfg.auto_scan_enabled;
+                cfg.auto_scan_dirs = disk_cfg.auto_scan_dirs;
+                if cfg.auto_scan_enabled {
+                    vocab.rescan_dirs(&cfg.auto_scan_dirs);
+                } else {
+                    vocab.scanned_repos.clear();
+                }
+                if let Ok(mut st) = shared.lock() {
+                    st.scanned_repos_count = vocab.scanned_repos.len();
+                    st.cfg_sync_version = st.cfg_sync_version.wrapping_add(1);
+                }
+                ctx.request_repaint();
+                let _ = reply.send(Ok(serde_json::json!({
+                    "gui_synced": true,
+                    "auto_scan_enabled": cfg.auto_scan_enabled,
+                    "auto_scan_dirs": cfg.auto_scan_dirs,
+                    "scanned_repos_count": vocab.scanned_repos.len(),
+                    "scanned_repos": vocab.scanned_repos,
                 })));
             }
             Ok(WorkerCmd::IpcPasteText {

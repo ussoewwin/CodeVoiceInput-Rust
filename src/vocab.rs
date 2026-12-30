@@ -1,10 +1,20 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use regex::RegexBuilder;
 use serde::{Deserialize, Serialize};
+
+pub const DEFAULT_PROMPT_TERM_LIMIT: usize = 35;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct VocabTraceStep {
+    pub kind: String,
+    pub rule: String,
+    pub before: String,
+    pub after: String,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RegexRule {
@@ -171,7 +181,9 @@ pub struct VocabManager {
     pub scanned_repos: Vec<String>,
     last_mtime: Option<SystemTime>,
     sorted_reps: Vec<(String, String)>,
-    compiled_regex: Vec<(regex::Regex, String)>,
+    literal_regex: Option<regex::Regex>,
+    literal_map: HashMap<String, String>,
+    compiled_regex: Vec<(regex::Regex, String, String, String)>,
     blocklist: HashSet<String>,
 }
 
@@ -200,6 +212,8 @@ impl VocabManager {
             scanned_repos: Vec::new(),
             last_mtime,
             sorted_reps: Vec::new(),
+            literal_regex: None,
+            literal_map: HashMap::new(),
             compiled_regex: Vec::new(),
             blocklist: HashSet::new(),
         };
@@ -250,6 +264,19 @@ impl VocabManager {
         self.rebuild_cache();
     }
 
+    pub fn backup_path(&self) -> PathBuf {
+        let stem = self
+            .path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("vocab");
+        self.path.with_file_name(format!("{stem}.prev.json"))
+    }
+
+    pub fn has_backup(&self) -> bool {
+        self.backup_path().is_file()
+    }
+
     pub fn save(&mut self) -> Result<(), String> {
         if let Some(parent) = self.path.parent() {
             fs::create_dir_all(parent).map_err(|e| format!("failed to create vocab dir: {e}"))?;
@@ -259,9 +286,48 @@ impl VocabManager {
         let tmp = self.path.with_extension("json.tmp");
         fs::write(&tmp, format!("{json}\n"))
             .map_err(|e| format!("failed to write temp vocab: {e}"))?;
+        if self.path.is_file() {
+            fs::copy(&self.path, self.backup_path())
+                .map_err(|e| format!("failed to write vocab backup: {e}"))?;
+        }
         fs::rename(&tmp, &self.path).map_err(|e| format!("failed to save vocab: {e}"))?;
         self.last_mtime = fs::metadata(&self.path).and_then(|m| m.modified()).ok();
         Ok(())
+    }
+
+    /// Restore `vocab.json` from the 1-generation `vocab.prev.json` backup.
+    /// Swaps the current file into the backup slot so the restore itself is reversible.
+    /// Returns `Ok(false)` when no backup file exists.
+    pub fn restore_backup(&mut self) -> Result<bool, String> {
+        let bak = self.backup_path();
+        if !bak.is_file() {
+            return Ok(false);
+        }
+        let text = fs::read_to_string(&bak)
+            .map_err(|e| format!("failed to read vocab backup: {e}"))?;
+        let restored: VocabData = serde_json::from_str(&text)
+            .map_err(|e| format!("invalid JSON in vocab backup: {e}"))?;
+        let json = serde_json::to_string_pretty(&restored)
+            .map_err(|e| format!("failed to serialize restored vocab: {e}"))?;
+        let tmp = self.path.with_extension("json.tmp");
+        fs::write(&tmp, format!("{json}\n"))
+            .map_err(|e| format!("failed to write temp restored vocab: {e}"))?;
+        if self.path.is_file() {
+            let bak_tmp = self.path.with_extension("prev.json.tmp");
+            fs::copy(&self.path, &bak_tmp)
+                .map_err(|e| format!("failed to stage current vocab for swap: {e}"))?;
+            fs::rename(&tmp, &self.path)
+                .map_err(|e| format!("failed to replace vocab with backup: {e}"))?;
+            fs::rename(&bak_tmp, &bak)
+                .map_err(|e| format!("failed to update vocab backup during swap: {e}"))?;
+        } else {
+            fs::rename(&tmp, &self.path)
+                .map_err(|e| format!("failed to restore vocab from backup: {e}"))?;
+        }
+        self.data = restored;
+        self.last_mtime = fs::metadata(&self.path).and_then(|m| m.modified()).ok();
+        self.rebuild_cache();
+        Ok(true)
     }
 
     pub fn rebuild_cache(&mut self) {
@@ -272,7 +338,27 @@ impl VocabManager {
             .filter(|(k, _)| !k.is_empty())
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
-        reps.sort_by(|a, b| b.0.chars().count().cmp(&a.0.chars().count()));
+        reps.sort_by(|a, b| {
+            b.0.chars()
+                .count()
+                .cmp(&a.0.chars().count())
+                .then_with(|| a.0.cmp(&b.0))
+        });
+
+        self.literal_map = reps.iter().cloned().collect();
+        self.literal_regex = if reps.is_empty() {
+            None
+        } else {
+            let alt = reps
+                .iter()
+                .map(|(k, _)| regex::escape(k))
+                .collect::<Vec<_>>()
+                .join("|");
+            RegexBuilder::new(&alt)
+                .size_limit(20 * 1024 * 1024)
+                .build()
+                .ok()
+        };
         self.sorted_reps = reps;
 
         self.compiled_regex = self
@@ -286,7 +372,7 @@ impl VocabManager {
                     .case_insensitive(ci)
                     .build()
                     .ok()
-                    .map(|re| (re, r.replacement.clone()))
+                    .map(|re| (re, r.pattern.clone(), r.replacement.clone(), r.flags.clone()))
             })
             .collect();
 
@@ -333,17 +419,31 @@ impl VocabManager {
         self.scanned_repos = out;
     }
 
-    /// Clean, compact comma-separated list of top 35 technical terms (no meta-sentence to avoid prompt echo).
-    pub fn build_prompt(&self) -> String {
-        let terms: Vec<&str> = self
-            .data
+    /// Active prompt terms sent to the ASR prompt (capped at `DEFAULT_PROMPT_TERM_LIMIT`).
+    pub fn active_prompt_terms(&self) -> Vec<&str> {
+        self.data
             .initial_prompt_terms
             .iter()
             .map(|s| s.trim())
             .filter(|s| !s.is_empty())
-            .take(35)
-            .collect();
-        terms.join(", ")
+            .take(DEFAULT_PROMPT_TERM_LIMIT)
+            .collect()
+    }
+
+    /// Trailing prompt terms beyond `DEFAULT_PROMPT_TERM_LIMIT` (still used in `build_keywords()`).
+    pub fn truncated_prompt_terms(&self) -> Vec<&str> {
+        self.data
+            .initial_prompt_terms
+            .iter()
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .skip(DEFAULT_PROMPT_TERM_LIMIT)
+            .collect()
+    }
+
+    /// Clean, compact comma-separated list of top `DEFAULT_PROMPT_TERM_LIMIT` technical terms (no meta-sentence to avoid prompt echo).
+    pub fn build_prompt(&self) -> String {
+        self.active_prompt_terms().join(", ")
     }
 
     /// Returns newline-separated keywords suitable for `speech.cpp` `keywords` option.
@@ -395,24 +495,117 @@ impl VocabManager {
         false
     }
 
-    pub fn postprocess(&self, raw: &str) -> String {
-        let mut text = raw.trim().to_string();
-        if text.is_empty() {
-            return String::new();
+    fn apply_literal_replacements(&self, text: &str, trace: &mut Vec<VocabTraceStep>) -> String {
+        if let Some(re) = &self.literal_regex {
+            return re
+                .replace_all(text, |caps: &regex::Captures| {
+                    let matched = caps.get(0).map(|m| m.as_str()).unwrap_or("");
+                    if let Some(dst) = self.literal_map.get(matched) {
+                        trace.push(VocabTraceStep {
+                            kind: if matched == dst.as_str() {
+                                "literal_guard".to_string()
+                            } else {
+                                "literal".to_string()
+                            },
+                            rule: format!("{matched} -> {dst}"),
+                            before: matched.to_string(),
+                            after: dst.clone(),
+                        });
+                        dst.clone()
+                    } else {
+                        matched.to_string()
+                    }
+                })
+                .into_owned();
         }
-        if self.blocklist.contains(&text) || self.is_prompt_echo(&text) {
-            return String::new();
+        if self.sorted_reps.is_empty() {
+            return text.to_string();
         }
-        for (src, dst) in &self.sorted_reps {
-            if text.contains(src.as_str()) {
-                text = text.replace(src.as_str(), dst.as_str());
+        let mut out = String::with_capacity(text.len());
+        let mut i = 0usize;
+        while i < text.len() {
+            let rem = &text[i..];
+            let mut matched_rule: Option<(&str, &str)> = None;
+            for (src, dst) in &self.sorted_reps {
+                if rem.starts_with(src.as_str()) {
+                    matched_rule = Some((src.as_str(), dst.as_str()));
+                    break;
+                }
+            }
+            if let Some((src, dst)) = matched_rule {
+                trace.push(VocabTraceStep {
+                    kind: if src == dst {
+                        "literal_guard".to_string()
+                    } else {
+                        "literal".to_string()
+                    },
+                    rule: format!("{src} -> {dst}"),
+                    before: src.to_string(),
+                    after: dst.to_string(),
+                });
+                out.push_str(dst);
+                i += src.len();
+            } else {
+                let ch = rem.chars().next().unwrap();
+                out.push(ch);
+                i += ch.len_utf8();
             }
         }
-        for (re, dst) in &self.compiled_regex {
-            text = re.replace_all(&text, dst.as_str()).into_owned();
+        out
+    }
+
+    pub fn postprocess_with_trace(&self, raw: &str) -> (String, Vec<VocabTraceStep>) {
+        let mut trace = Vec::new();
+        let mut text = raw.trim().to_string();
+        if text.is_empty() {
+            return (String::new(), trace);
         }
-        text = normalize_spoken_versions(&text);
-        text.trim().to_string()
+        if self.blocklist.contains(&text) {
+            trace.push(VocabTraceStep {
+                kind: "blocklist".to_string(),
+                rule: text.clone(),
+                before: text,
+                after: String::new(),
+            });
+            return (String::new(), trace);
+        }
+        if self.is_prompt_echo(&text) {
+            trace.push(VocabTraceStep {
+                kind: "prompt_echo".to_string(),
+                rule: "prompt_echo_guard".to_string(),
+                before: text,
+                after: String::new(),
+            });
+            return (String::new(), trace);
+        }
+        text = self.apply_literal_replacements(&text, &mut trace);
+        for (re, pattern, dst, flags) in &self.compiled_regex {
+            let next = re.replace_all(&text, dst.as_str()).into_owned();
+            if next != text {
+                trace.push(VocabTraceStep {
+                    kind: "regex".to_string(),
+                    rule: format!("/{pattern}/{flags} -> {dst}"),
+                    before: text,
+                    after: next.clone(),
+                });
+                text = next;
+            }
+        }
+        let next = normalize_spoken_versions(&text);
+        if next != text {
+            trace.push(VocabTraceStep {
+                kind: "spoken_version".to_string(),
+                rule: "normalize_spoken_versions".to_string(),
+                before: text,
+                after: next.clone(),
+            });
+            text = next;
+        }
+        (text.trim().to_string(), trace)
+    }
+
+    pub fn postprocess(&self, raw: &str) -> String {
+        self.postprocess_with_trace(raw).0
     }
 }
 
@@ -697,5 +890,138 @@ mod tests {
             "一点だけ確認します。三点あります。"
         );
         assert_eq!(normalize_spoken_versions("一点二だけ確認"), "一点二だけ確認");
+    }
+
+    fn make_test_mgr(data: VocabData) -> VocabManager {
+        let mut mgr = VocabManager {
+            path: PathBuf::from("vocab.json"),
+            data,
+            scanned_repos: Vec::new(),
+            last_mtime: None,
+            sorted_reps: Vec::new(),
+            literal_regex: None,
+            literal_map: HashMap::new(),
+            compiled_regex: Vec::new(),
+            blocklist: HashSet::new(),
+        };
+        mgr.rebuild_cache();
+        mgr
+    }
+
+    #[test]
+    fn single_pass_literal_replacements_do_not_cascade() {
+        let mut data = VocabData {
+            replacements: BTreeMap::new(),
+            regex_replacements: Vec::new(),
+            ..VocabData::default()
+        };
+        data.replacements
+            .insert("ダウンローダー".to_string(), "ダウンローダー".to_string());
+        data.replacements
+            .insert("ローダー".to_string(), "Loader".to_string());
+        data.replacements
+            .insert("alpha".to_string(), "beta".to_string());
+        data.replacements
+            .insert("beta".to_string(), "gamma".to_string());
+        let mgr = make_test_mgr(data);
+
+        assert_eq!(
+            mgr.postprocess("ダウンローダーとHSWQローダー"),
+            "ダウンローダーとHSWQLoader"
+        );
+        assert_eq!(mgr.postprocess("alpha and beta"), "beta and gamma");
+    }
+
+    #[test]
+    fn postprocess_with_trace_reports_all_stages() {
+        let mut data = VocabData {
+            replacements: BTreeMap::new(),
+            regex_replacements: vec![RegexRule {
+                pattern: r"(^|[^A-Za-z0-9_])lead\s+me($|[^A-Za-z0-9_])".to_string(),
+                replacement: "${1}README${2}".to_string(),
+                flags: "i".to_string(),
+            }],
+            hallucination_blocklist: vec!["ご視聴ありがとうございました。".to_string()],
+            ..VocabData::default()
+        };
+        data.replacements
+            .insert("ダウンローダー".to_string(), "ダウンローダー".to_string());
+        data.replacements
+            .insert("縫着".to_string(), "Nunchaku".to_string());
+        let mgr = make_test_mgr(data);
+
+        let (out, trace) = mgr.postprocess_with_trace("ダウンローダーと縫着とlead me一点三点一ポストツー");
+        assert_eq!(out, "ダウンローダーとNunchakuとREADME1.3.1.post2");
+        let kinds: Vec<&str> = trace.iter().map(|s| s.kind.as_str()).collect();
+        assert!(kinds.contains(&"literal_guard"));
+        assert!(kinds.contains(&"literal"));
+        assert!(kinds.contains(&"regex"));
+        assert!(kinds.contains(&"spoken_version"));
+
+        let (blocked, btrace) = mgr.postprocess_with_trace("ご視聴ありがとうございました。");
+        assert_eq!(blocked, "");
+        assert_eq!(btrace.len(), 1);
+        assert_eq!(btrace[0].kind, "blocklist");
+    }
+
+    #[test]
+    fn save_creates_prev_backup_and_restore_recovers_it() {
+        let unique = format!(
+            "code_voice_input_vocab_bak_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let dir = std::env::temp_dir().join(unique);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("vocab.json");
+
+        let mut mgr = VocabManager::load_or_create(&path, false, &[]);
+        mgr.data
+            .replacements
+            .insert("original_key".to_string(), "original_val".to_string());
+        mgr.save().unwrap();
+        assert!(mgr.has_backup());
+
+        // Second save snapshots the version containing original_key into vocab.prev.json.
+        mgr.data
+            .replacements
+            .insert("second_key".to_string(), "second_val".to_string());
+        mgr.data.replacements.remove("original_key");
+        mgr.save().unwrap();
+        assert!(mgr.backup_path().is_file());
+        assert!(!mgr.data.replacements.contains_key("original_key"));
+        assert!(mgr.data.replacements.contains_key("second_key"));
+
+        // Restore recovers original_key and swaps second_key into vocab.prev.json.
+        assert!(mgr.restore_backup().unwrap());
+        assert!(mgr.data.replacements.contains_key("original_key"));
+        assert!(!mgr.data.replacements.contains_key("second_key"));
+
+        // Restoring again swaps back to second_key.
+        assert!(mgr.restore_backup().unwrap());
+        assert!(!mgr.data.replacements.contains_key("original_key"));
+        assert!(mgr.data.replacements.contains_key("second_key"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn prompt_term_limit_and_truncation() {
+        let terms: Vec<String> = (1..=40).map(|i| format!("term_{i}")).collect();
+        let data = VocabData {
+            initial_prompt_terms: terms,
+            ..VocabData::default()
+        };
+        let mgr = make_test_mgr(data);
+
+        assert_eq!(mgr.active_prompt_terms().len(), DEFAULT_PROMPT_TERM_LIMIT);
+        assert_eq!(mgr.truncated_prompt_terms().len(), 5);
+        let prompt = mgr.build_prompt();
+        assert!(prompt.contains("term_1"));
+        assert!(prompt.contains("term_35"));
+        assert!(!prompt.contains("term_36"));
     }
 }

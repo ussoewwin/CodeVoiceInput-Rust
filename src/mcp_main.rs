@@ -16,7 +16,7 @@ use code_voice_input::audio_in::{self, SAMPLE_RATE};
 use code_voice_input::config::{self, AppConfig};
 use code_voice_input::ipc::{self, IpcClientError};
 use code_voice_input::speech_asr::{self, SpeechAsrEngine, MODEL_CATALOG};
-use code_voice_input::vocab::{RegexRule, VocabManager};
+use code_voice_input::vocab::{RegexRule, VocabManager, DEFAULT_PROMPT_TERM_LIMIT};
 use code_voice_input::win32_io;
 
 const SERVER_NAME: &str = "code-voice-input";
@@ -130,8 +130,16 @@ fn list_tools() -> Vec<Value> {
                 "selected_model_id": { "type": "string" },
                 "language": { "type": "string" },
                 "keywords_alpha": { "type": "number" },
-                "keywords_guard": { "type": "boolean" }
+                "keywords_guard": { "type": "boolean" },
+                "auto_scan_enabled": { "type": "boolean", "description": "Enable automatic scanning of project directories into hotwords." },
+                "auto_scan_dirs": { "type": "array", "items": { "type": "string" }, "description": "List of directories to scan for repository/project names." }
             }),
+            &[],
+        ),
+        tool_def(
+            "rescan_dirs",
+            "Reload auto_scan_enabled/auto_scan_dirs from config.json and rescan project directories into hotwords (syncs with running GUI if live).",
+            json!({}),
             &[],
         ),
         tool_def(
@@ -144,9 +152,10 @@ fn list_tools() -> Vec<Value> {
         ),
         tool_def(
             "edit_vocab",
-            "Batch add/remove prompt terms, extra hotwords, literal replacements, regex rules (validated and upserted by pattern+flags), or blocklist entries in vocab.json and force-reload inside the running GUI.",
+            "Batch add/remove prompt terms, extra hotwords, literal replacements, regex rules (validated and upserted by pattern+flags), or blocklist entries in vocab.json. Saves a 1-generation vocab.prev.json backup before writing and force-reloads the running GUI.",
             json!({
                 "add_prompt_terms": { "type": "array", "items": { "type": "string" } },
+                "promote_to_front": { "type": "boolean", "description": "Insert/promote add_prompt_terms at the front of initial_prompt_terms so they are inside the active top-35 ASR prompt window (default: true)." },
                 "remove_prompt_terms": { "type": "array", "items": { "type": "string" } },
                 "add_extra_hotwords": { "type": "array", "items": { "type": "string" } },
                 "remove_extra_hotwords": { "type": "array", "items": { "type": "string" } },
@@ -180,8 +189,14 @@ fn list_tools() -> Vec<Value> {
             &[],
         ),
         tool_def(
+            "restore_vocab_backup",
+            "Restore vocab.json from the 1-generation vocab.prev.json backup created before the last save, and force-reload the running GUI.",
+            json!({}),
+            &[],
+        ),
+        tool_def(
             "test_vocab",
-            "Preview how the current vocabulary rules and spoken version normalizer post-process an input string.",
+            "Preview how the current vocabulary rules and spoken version normalizer post-process an input string, including a matched_rules trace.",
             json!({
                 "text": { "type": "string", "description": "Sample raw ASR text to test." }
             }),
@@ -283,6 +298,15 @@ fn apply_config_patch_local(cfg: &mut AppConfig, patch: &Value) -> Result<(), St
     }
     if let Some(v) = obj.get("keywords_guard").and_then(|v| v.as_bool()) {
         cfg.keywords_guard = v;
+    }
+    if let Some(v) = obj.get("auto_scan_enabled").and_then(|v| v.as_bool()) {
+        cfg.auto_scan_enabled = v;
+    }
+    if let Some(arr) = obj.get("auto_scan_dirs").and_then(|v| v.as_array()) {
+        cfg.auto_scan_dirs = arr
+            .iter()
+            .filter_map(|x| x.as_str().map(|s| s.to_string()))
+            .collect();
     }
     Ok(())
 }
@@ -471,14 +495,53 @@ fn call_tool(root: &Path, name: &str, args: &Value) -> Result<Value, String> {
             }
             Err(IpcClientError::Error(e)) => Err(e),
         },
+        "rescan_dirs" => {
+            let standalone = |note: Option<&str>| {
+                let cfg = config::load_or_create_config(&root.join("config.json"));
+                let mgr = VocabManager::load_or_create(
+                    &root.join("vocab.json"),
+                    cfg.auto_scan_enabled,
+                    &cfg.auto_scan_dirs,
+                );
+                let mut val = json!({
+                    "gui_synced": false,
+                    "auto_scan_enabled": cfg.auto_scan_enabled,
+                    "auto_scan_dirs": cfg.auto_scan_dirs,
+                    "scanned_repos_count": mgr.scanned_repos.len(),
+                    "scanned_repos": mgr.scanned_repos,
+                });
+                if let Some(msg) = note {
+                    if let Some(obj) = val.as_object_mut() {
+                        obj.insert("note".to_string(), json!(msg));
+                    }
+                }
+                Ok(val)
+            };
+            match ipc::send_request(root, "rescan_dirs", json!({}), Duration::from_secs(15)) {
+                Ok(v) => Ok(v),
+                Err(IpcClientError::NotRunning) => standalone(None),
+                Err(IpcClientError::Error(e)) if e.contains("unknown IPC op: rescan_dirs") => {
+                    standalone(Some(
+                        "Running GUI is an older binary without rescan_dirs IPC; restart GUI to apply live.",
+                    ))
+                }
+                Err(IpcClientError::Error(e)) => Err(e),
+            }
+        }
         "get_vocab" => {
             let mgr = VocabManager::load_or_create(&root.join("vocab.json"), false, &[]);
+            let active_used = mgr.active_prompt_terms().len();
+            let truncated = mgr.truncated_prompt_terms().len();
             let totals = json!({
                 "prompt_terms": mgr.data.initial_prompt_terms.len(),
+                "prompt_term_limit": DEFAULT_PROMPT_TERM_LIMIT,
+                "active_prompt_terms_used": active_used,
+                "prompt_terms_truncated": truncated,
                 "extra_hotwords": mgr.data.extra_hotwords.len(),
                 "replacements": mgr.data.replacements.len(),
                 "regex_rules": mgr.data.regex_replacements.len(),
                 "blocklist": mgr.data.hallucination_blocklist.len(),
+                "has_backup": mgr.has_backup(),
             });
             if let Some(q) = args.get("query").and_then(|v| v.as_str()).map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty()) {
                 let prompt_terms: Vec<&String> = mgr
@@ -576,11 +639,31 @@ fn call_tool(root: &Path, name: &str, args: &Value) -> Result<Value, String> {
 
             let path = root.join("vocab.json");
             let mut mgr = VocabManager::load_or_create(&path, false, &[]);
+            let promote_to_front = args
+                .get("promote_to_front")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
             if let Some(arr) = args.get("add_prompt_terms").and_then(|v| v.as_array()) {
+                let mut new_terms: Vec<String> = Vec::new();
                 for item in arr.iter().filter_map(|x| x.as_str()) {
                     let t = item.trim();
-                    if !t.is_empty() && !mgr.data.initial_prompt_terms.iter().any(|e| e == t) {
-                        mgr.data.initial_prompt_terms.push(t.to_string());
+                    if !t.is_empty() && !new_terms.iter().any(|e| e == t) {
+                        new_terms.push(t.to_string());
+                    }
+                }
+                if !new_terms.is_empty() {
+                    if promote_to_front {
+                        mgr.data
+                            .initial_prompt_terms
+                            .retain(|e| !new_terms.iter().any(|n| n == e));
+                        new_terms.append(&mut mgr.data.initial_prompt_terms);
+                        mgr.data.initial_prompt_terms = new_terms;
+                    } else {
+                        for t in new_terms {
+                            if !mgr.data.initial_prompt_terms.iter().any(|e| e == &t) {
+                                mgr.data.initial_prompt_terms.push(t);
+                            }
+                        }
                     }
                 }
             }
@@ -647,9 +730,48 @@ fn call_tool(root: &Path, name: &str, args: &Value) -> Result<Value, String> {
             let gui_reloaded = ipc::send_request(root, "reload_vocab", json!({}), Duration::from_secs(5))
                 .ok()
                 .is_some();
-            Ok(json!({
+            let active_used = mgr.active_prompt_terms().len();
+            let truncated = mgr.truncated_prompt_terms().len();
+            let mut res = json!({
                 "saved": true,
                 "gui_reloaded": gui_reloaded,
+                "backup_saved": mgr.has_backup(),
+                "prompt_terms": mgr.data.initial_prompt_terms.len(),
+                "prompt_term_limit": DEFAULT_PROMPT_TERM_LIMIT,
+                "active_prompt_terms_used": active_used,
+                "prompt_terms_truncated": truncated,
+                "extra_hotwords": mgr.data.extra_hotwords.len(),
+                "replacements": mgr.data.replacements.len(),
+                "regex_rules": mgr.data.regex_replacements.len(),
+                "blocklist": mgr.data.hallucination_blocklist.len(),
+            });
+            if truncated > 0 {
+                if let Some(obj) = res.as_object_mut() {
+                    obj.insert(
+                        "prompt_truncation_warning".to_string(),
+                        json!(format!(
+                            "Only the first {DEFAULT_PROMPT_TERM_LIMIT} initial_prompt_terms are sent in the ASR prompt; {truncated} trailing terms remain active in keywords hotword boosting."
+                        )),
+                    );
+                }
+            }
+            Ok(res)
+        }
+        "restore_vocab_backup" => {
+            let mut mgr = VocabManager::load_or_create(&root.join("vocab.json"), false, &[]);
+            if !mgr.restore_backup()? {
+                return Err(format!(
+                    "No backup file found at {}",
+                    mgr.backup_path().display()
+                ));
+            }
+            let gui_reloaded = ipc::send_request(root, "reload_vocab", json!({}), Duration::from_secs(5))
+                .ok()
+                .is_some();
+            Ok(json!({
+                "restored": true,
+                "gui_reloaded": gui_reloaded,
+                "backup_path": mgr.backup_path().to_string_lossy(),
                 "prompt_terms": mgr.data.initial_prompt_terms.len(),
                 "extra_hotwords": mgr.data.extra_hotwords.len(),
                 "replacements": mgr.data.replacements.len(),
@@ -663,11 +785,12 @@ fn call_tool(root: &Path, name: &str, args: &Value) -> Result<Value, String> {
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| "missing required parameter: text".to_string())?;
             let mgr = VocabManager::load_or_create(&root.join("vocab.json"), false, &[]);
-            let output = mgr.postprocess(text);
+            let (output, matched_rules) = mgr.postprocess_with_trace(text);
             Ok(json!({
                 "input": text,
                 "output": output,
                 "changed": output != text.trim(),
+                "matched_rules": matched_rules,
             }))
         }
         "get_history" => {
@@ -834,10 +957,24 @@ fn run_self_test(root: &Path) -> i32 {
         &json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {} }),
     )
     .expect("tools/list response");
-    let tools_count = tools_resp["result"]["tools"].as_array().map(|a| a.len()).unwrap_or(0);
-    let tools_ok = tools_count == 16;
+    let tools_arr = tools_resp["result"]["tools"].as_array();
+    let tools_count = tools_arr.map(|a| a.len()).unwrap_or(0);
+    let tools_ok = tools_count == 18;
     println!("[{}] tools/list :: count={tools_count}", if tools_ok { "PASS" } else { "FAIL" });
     ok &= tools_ok;
+
+    let update_cfg_schema_ok = tools_arr
+        .and_then(|arr| arr.iter().find(|t| t["name"] == "update_config"))
+        .map(|t| {
+            let props = &t["inputSchema"]["properties"];
+            props.get("auto_scan_dirs").is_some() && props.get("auto_scan_enabled").is_some()
+        })
+        .unwrap_or(false);
+    println!(
+        "[{}] update_config schema auto_scan :: ok={update_cfg_schema_ok}",
+        if update_cfg_schema_ok { "PASS" } else { "FAIL" }
+    );
+    ok &= update_cfg_schema_ok;
 
     for (idx, (name, args)) in [
         ("get_status", json!({})),
@@ -848,6 +985,7 @@ fn run_self_test(root: &Path) -> i32 {
         ("test_vocab", json!({ "text": "四点二点一ポストスリー" })),
         ("test_vocab", json!({ "text": "一点だけ確認" })),
         ("get_history", json!({ "limit": 5, "only_transcriptions": true })),
+        ("rescan_dirs", json!({})),
     ]
     .into_iter()
     .enumerate()
@@ -865,13 +1003,21 @@ fn run_self_test(root: &Path) -> i32 {
         let is_err = resp["result"]["isError"].as_bool().unwrap_or(true);
         let text = resp["result"]["content"][0]["text"].as_str().unwrap_or("");
         let extra_ok = if idx == 4 {
-            text.contains("Nunchaku") && text.contains("PNG") && text.contains("README") && text.contains("左利き")
+            text.contains("Nunchaku")
+                && text.contains("PNG")
+                && text.contains("README")
+                && text.contains("左利き")
+                && text.contains("matched_rules")
         } else if idx == 5 {
-            text.contains("4.2.1.post3")
+            text.contains("4.2.1.post3") && text.contains("matched_rules")
         } else if idx == 6 {
             text.contains(r#""changed": false"#)
         } else if name == "get_vocab" {
             text.contains("totals")
+                && text.contains("prompt_term_limit")
+                && text.contains("active_prompt_terms_used")
+        } else if name == "rescan_dirs" {
+            text.contains("scanned_repos_count")
         } else {
             true
         };

@@ -4,6 +4,7 @@
 *.partial
 /config.json
 /vocab.json
+/vocab.prev.json
 /history.log
 /ipc.json
 *.log

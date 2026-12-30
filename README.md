@@ -145,7 +145,7 @@ copy target\release\code-voice-input-mcp.exe .\code-voice-input-mcp.exe
 `code-voice-input-mcp.exe` is a standalone, non-elevated native Rust stdio **Model Context Protocol (MCP)** server (`JSON-RPC 2.0`, `2024-11-05` / `2025-03-26`).
 
 - When the elevated GUI (`code-voice-input.exe`) is running, it bridges live recording, model switching, config updates, vocabulary reloads, and UIPI-safe pasting over an authenticated loopback NDJSON IPC socket (`127.0.0.1:0`, token stored in `ipc.json`).
-- When the GUI is closed, standalone tools (`get_status`, `list_models`, `get_config`, `update_config`, `get_vocab`, `edit_vocab`, `test_vocab`, `get_history`, `transcribe_wav`, `launch_gui`) continue to work directly.
+- When the GUI is closed, standalone tools (`get_status`, `list_models`, `get_config`, `update_config`, `rescan_dirs`, `get_vocab`, `edit_vocab`, `restore_vocab_backup`, `test_vocab`, `get_history`, `transcribe_wav`, `launch_gui`) continue to work directly.
 
 ### Client Configuration (`mcp_config.json`)
 
@@ -161,7 +161,7 @@ copy target\release\code-voice-input-mcp.exe .\code-voice-input-mcp.exe
 }
 ```
 
-### Exposed Tools (16)
+### Exposed Tools (18)
 
 | Tool | Mode | Description |
 |---|---|---|
@@ -174,11 +174,13 @@ copy target\release\code-voice-input-mcp.exe .\code-voice-input-mcp.exe
 | `cancel_recording` | Live GUI | Cancel active capture without transcribing |
 | `transcribe_wav` | Standalone | Transcribe a local WAV (16-bit PCM / 32-bit float) with CUDA/CPU + VAD + vocab |
 | `get_config` | Standalone | Read `config.json` |
-| `update_config` | Live / Standalone | Partially patch `config.json` (syncs live GUI + `WH_KEYBOARD_LL` hook) |
-| `get_vocab` | Standalone | Read `vocab.json` with optional `query` substring filter and section `totals` |
-| `edit_vocab` | Live / Standalone | Batch add/remove prompt terms, hotwords, replacements, validated/upserted `add_regex_rules`, and blocklist entries; force-reloads GUI |
-| `test_vocab` | Standalone | Preview vocabulary post-processing and spoken version normalization on sample text |
-| `get_history` | Standalone | Return recent lines from `history.log` (`only_transcriptions`, `query`, `limit`) |
+| `update_config` | Live / Standalone | Partially patch `config.json`, including `auto_scan_enabled` and `auto_scan_dirs` (syncs live GUI + `WH_KEYBOARD_LL` hook) |
+| `rescan_dirs` | Live / Standalone | Reload `auto_scan_enabled` / `auto_scan_dirs` from `config.json` and rescan project directories into hotwords |
+| `get_vocab` | Standalone | Read `vocab.json` with optional `query` substring filter, section `totals`, prompt-window usage (`prompt_term_limit`, `active_prompt_terms_used`, `prompt_terms_truncated`), and backup flag |
+| `edit_vocab` | Live / Standalone | Batch add/remove prompt terms (promoted to the active top-35 prompt window by default), hotwords, replacements, validated/upserted `add_regex_rules`, and blocklist entries; writes a 1-generation `vocab.prev.json` backup before saving and force-reloads GUI |
+| `restore_vocab_backup` | Live / Standalone | Restore `vocab.json` from `vocab.prev.json` (swapping the current file into the backup slot) and force-reload GUI |
+| `test_vocab` | Standalone | Preview vocabulary post-processing (single-pass longest-match literals, regex rules, spoken version normalization) with a `matched_rules` trace |
+| `get_history` | Standalone | Return recent lines from `history.log` (`only_transcriptions`, `query`, `limit`); lines altered by post-processing include `| RAW: ...` |
 | `paste_text` | Live GUI | Paste text into last external window via elevated GUI |
 | `launch_gui` | Standalone | Launch `code-voice-input.exe` with UAC elevation (`runas`) |
 
@@ -200,7 +202,7 @@ copy target\release\code-voice-input-mcp.exe .\code-voice-input-mcp.exe
 |---|---|
 | `src/lib.rs` | Shared library crate exporting core modules to both GUI and MCP binaries |
 | `src/main.rs` | GUI entrypoint, single-instance mutex, `devices` CLI, and 9-check `--self-test` |
-| `src/mcp_main.rs` | Non-elevated native Rust stdio MCP server (`code-voice-input-mcp.exe`, 16 tools) |
+| `src/mcp_main.rs` | Non-elevated native Rust stdio MCP server (`code-voice-input-mcp.exe`, 18 tools) |
 | `src/ipc.rs` | Authenticated loopback NDJSON IPC (`127.0.0.1:0`, `ipc.json`) |
 | `src/ui.rs` | Native `eframe`/`egui` 4-tab GUI, background worker thread, auto-paste & VRAM management |
 | `src/speech_asr.rs` | `speech.dll` C ABI binding, CUDA FlashAttention / CPU / Vulkan routing, Silero VAD v6.2, model downloader |
@@ -208,7 +210,7 @@ copy target\release\code-voice-input-mcp.exe .\code-voice-input-mcp.exe
 | `src/win32_io.rs` | Pure Win32 FFI: `WH_KEYBOARD_LL` hook (combo-safe `Left Ctrl` / `Right Ctrl`), target focus tracking, stepped `SendInput` `Ctrl+V`, UTF-16 clipboard |
 | `src/hud.rs` | Always-on-top, non-focus-stealing Win32 GDI floating status pill |
 | `src/tray.rs` | Pure Win32 notification-area system tray icon (`Shell_NotifyIconW`) with minimize-to-tray & context menu |
-| `src/vocab.rs` | Hot-reloading vocabulary manager, directory scanner, literal/regex post-processing, prompt-echo guard |
+| `src/vocab.rs` | Hot-reloading vocabulary manager, 1-generation backup/restore, directory scanner, single-pass literal/regex post-processing with trace, prompt-echo guard |
 | `src/config.rs` | JSON configuration schema with forward-compatible defaults |
 
 ---

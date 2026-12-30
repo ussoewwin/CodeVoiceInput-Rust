@@ -146,7 +146,7 @@ copy target\release\code-voice-input-mcp.exe .\code-voice-input-mcp.exe
 `code-voice-input-mcp.exe` は、通常権限で動作するネイティブ Rust 製 stdio **Model Context Protocol (MCP)** サーバー（`JSON-RPC 2.0`、`2024-11-05` / `2025-03-26`）です。
 
 - 管理者権限 GUI（`code-voice-input.exe`）起動中は、認証付きローカルループバック NDJSON IPC（`127.0.0.1:0`、`ipc.json`）経由で録音制御・モデル切替・設定変更・辞書リロード・UIPI 対応貼り付けを連携します。
-- GUI 未起動時でも、スタンドアロンツール（`get_status` / `list_models` / `get_config` / `update_config` / `get_vocab` / `edit_vocab` / `test_vocab` / `get_history` / `transcribe_wav` / `launch_gui`）はそのまま動作します。
+- GUI 未起動時でも、スタンドアロンツール（`get_status` / `list_models` / `get_config` / `update_config` / `rescan_dirs` / `get_vocab` / `edit_vocab` / `restore_vocab_backup` / `test_vocab` / `get_history` / `transcribe_wav` / `launch_gui`）はそのまま動作します。
 
 ### クライアント設定例（`mcp_config.json`）
 
@@ -162,7 +162,7 @@ copy target\release\code-voice-input-mcp.exe .\code-voice-input-mcp.exe
 }
 ```
 
-### 提供ツール（16 種）
+### 提供ツール（18 種）
 
 | ツール | 動作形態 | 説明 |
 |---|---|---|
@@ -175,11 +175,13 @@ copy target\release\code-voice-input-mcp.exe .\code-voice-input-mcp.exe
 | `cancel_recording` | GUI 連携 | 変換せず録音をキャンセル |
 | `transcribe_wav` | 単体 | ローカル WAV（16bit PCM / 32bit float）を CUDA/CPU + VAD + 辞書で直接変換 |
 | `get_config` | 単体 | `config.json` を読取 |
-| `update_config` | 連携 / 単体 | `config.json` を部分更新（起動中は GUI・ホットキーフックへ即時反映） |
-| `get_vocab` | 単体 | `vocab.json` を読取（`query` 絞り込み・件数 `totals` 付き） |
-| `edit_vocab` | 連携 / 単体 | ヒント語・hotwords・置換ルール・検証＆重複統合付き `add_regex_rules`・ブロックリストを一括編集し GUI へ強制リロード |
-| `test_vocab` | 単体 | 任意テキストに対する辞書後処理・読み上げバージョン正規化結果をプレビュー |
-| `get_history` | 単体 | `history.log` の最新行を取得（`only_transcriptions` / `query` / `limit` 対応） |
+| `update_config` | 連携 / 単体 | `config.json` を部分更新（`auto_scan_enabled` / `auto_scan_dirs` 対応、起動中は GUI・ホットキーフックへ即時反映） |
+| `rescan_dirs` | 連携 / 単体 | `config.json` の `auto_scan_enabled` / `auto_scan_dirs` を再読込し、プロジェクト名を hotwords へ再スキャン |
+| `get_vocab` | 単体 | `vocab.json` を読取（`query` 絞り込み・件数 `totals`・プロンプト枠使用数・バックアップ有無付き） |
+| `edit_vocab` | 連携 / 単体 | ヒント語（既定で上位 35 語枠の先頭へ優先配置）・hotwords・置換ルール・検証＆重複統合付き `add_regex_rules`・ブロックリストを一括編集。保存前に `vocab.prev.json` へ 1 世代バックアップし GUI へ強制リロード |
+| `restore_vocab_backup` | 連携 / 単体 | `vocab.prev.json` から `vocab.json` を復元（現行ファイルとスワップ）し GUI へ強制リロード |
+| `test_vocab` | 単体 | 単一パス最長一致リテラル・正規表現・読み上げバージョン正規化の結果と `matched_rules` トレースをプレビュー |
+| `get_history` | 単体 | `history.log` の最新行を取得（`only_transcriptions` / `query` / `limit` 対応、後処理で変化した行は `| RAW: ...` 付き） |
 | `paste_text` | GUI 連携 | 昇格済み GUI 経由で直前の外部ウィンドウへ貼り付け |
 | `launch_gui` | 単体 | `code-voice-input.exe` を UAC 昇格（`runas`）付きで起動 |
 
@@ -201,7 +203,7 @@ copy target\release\code-voice-input-mcp.exe .\code-voice-input-mcp.exe
 |---|---|
 | `src/lib.rs` | GUI / MCP 両バイナリ共通のライブラリクレート |
 | `src/main.rs` | GUI エントリポイント、単一インスタンス Mutex、`devices`、9 項目 `--self-test` |
-| `src/mcp_main.rs` | 通常権限ネイティブ Rust stdio MCP サーバー（`code-voice-input-mcp.exe`、16 ツール） |
+| `src/mcp_main.rs` | 通常権限ネイティブ Rust stdio MCP サーバー（`code-voice-input-mcp.exe`、18 ツール） |
 | `src/ipc.rs` | 認証付きローカルループバック NDJSON IPC（`127.0.0.1:0`、`ipc.json`） |
 | `src/ui.rs` | `eframe`/`egui` 4 タブ GUI、バックグラウンドワーカー、自動入力・VRAM 管理 |
 | `src/speech_asr.rs` | `speech.dll` C API バインディング、CUDA FlashAttention / CPU / Vulkan ルーティング、Silero VAD v6.2、モデル DL |
@@ -209,7 +211,7 @@ copy target\release\code-voice-input-mcp.exe .\code-voice-input-mcp.exe
 | `src/win32_io.rs` | 純 Win32 FFI: `WH_KEYBOARD_LL` フック（ショートカット安全な `Left Ctrl` / `Right Ctrl`）、入力先フォーカス管理、段階的 `SendInput` `Ctrl+V`、UTF-16 クリップボード |
 | `src/hud.rs` | 最前面・非フォーカス奪取型 Win32 GDI フローティング HUD |
 | `src/tray.rs` | 純 Win32 タスクトレイ常駐アイコン（`Shell_NotifyIconW`）・最小化収納・右クリックメニュー |
-| `src/vocab.rs` | ホットリロード対応辞書、ディレクトリ自動スキャン、置換・正規表現処理、プロンプトエコーガード |
+| `src/vocab.rs` | ホットリロード対応辞書、1 世代バックアップ/復元、ディレクトリ自動スキャン、トレース付き単一パス置換・正規表現処理、プロンプトエコーガード |
 | `src/config.rs` | 前方互換デフォルト付き JSON 設定管理 |
 
 ---
