@@ -37,7 +37,7 @@
 - 固定幅 `220 px` 左サイドバーとレイヤードダークスタジオテーマ（`eframe 0.38.1` / `egui`）、同梱日本語フォント `Zen Maru Gothic`（`Medium` / `Bold`）を備えた 4 タブ GUI を構築。左サイドバーに **「システム状態」** カードとワンクリック **「VRAM 解放」** ボタン、無操作時自動アンロードタイマーを配置。
 - 48 本ミラー型のリアルタイム波形ビジュアライザー（モノスペース `RMS` 表示）、入力先ウィンドウ名表示、2 カラム構成のショートカット・動作オプションカード、`RAW:` 差分表示・再貼り付け／コピーボタン付きの結果パネルを実装。
 - 最前面・非フォーカス奪取型の Win32 GDI フローティング HUD（`WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED`）により、録音経過時間・音量バー・変換状態・完了プレビューを表示。
-- タキシード姿のリアルフォト・ウサギさんロゴ（`assets/logo-ui.jpg`）を左サイドバー下部および `64×64` ウィンドウ／タスクバーアイコンへ内蔵（`image` クレート `jpeg` feature 利用）。
+- タキシード姿のリアルフォト・ウサギさんロゴ（`assets/logo-ui.jpg`）を左サイドバー下部および `64×64` ウィンドウ／タスクバーアイコンへ内蔵（`image` クレート `jpeg` feature 利用）し、Windows エクスプローラー表示用のマルチサイズ `.exe` アイコン（`assets/app.ico` + `assets/app.rc`、`build.rs` の `rc.exe` で埋め込み、`16`〜`256 px`）にも対応。
 
 ### 専門用語辞書・後処理
 - `Qwen3-ASR` 系向けの **`prompt`** 文脈注入と、`Haas-ASR JA v1.0` 向けのデコーダ直接スコアブースト（**`keywords` / `keywords_alpha` / `keywords_guard`**）を実装。

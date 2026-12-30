@@ -37,7 +37,7 @@ Initial public release of **CodeVoiceInput-Rust**, a 100% native Rust (`eframe`/
 - Designed a 4-tab layered dark studio UI (`eframe 0.38.1` / `egui`) with a fixed `220 px` left sidebar, bundled `Zen Maru Gothic` Japanese fonts (`Medium` / `Bold`), and a `システム状態` status card featuring a one-click **VRAM 解放 (Release VRAM)** button plus idle auto-unload timer.
 - Added a **48-bar mirrored live waveform visualizer** with monospace `RMS` readout, active target window indicator, 2-column shortcut and behavior option cards, and an expanding recognition result panel with `RAW:` diff view and quick action buttons.
 - Added an always-on-top, non-focus-stealing Win32 GDI floating HUD (`WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED`) showing live recording duration, RMS level meter, transcription status, and completion preview.
-- Embedded the custom photorealistic tuxedo-rabbit repository logo (`assets/logo-ui.jpg`) at the bottom of the left sidebar and as the `64×64` window/taskbar icon (using `image` crate with the `jpeg` feature).
+- Embedded the custom photorealistic tuxedo-rabbit repository logo (`assets/logo-ui.jpg`) at the bottom of the left sidebar and as the `64×64` window/taskbar icon (using `image` crate with the `jpeg` feature), plus a multi-size Windows executable icon (`assets/app.ico` + `assets/app.rc` compiled via `rc.exe` in `build.rs`, `16`–`256 px`).
 
 ### Technical Vocabulary & Post-Processing
 - Added dynamic **`prompt`** injection for `Qwen3-ASR` models and direct decoder **`keywords` / `keywords_alpha` / `keywords_guard`** score boosting for `Haas-ASR JA v1.0`.
