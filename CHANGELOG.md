@@ -13,6 +13,21 @@ All notable changes to **CodeVoiceInput-Rust** are documented in this file.
 
 ---
 
+## [v1.0.3](https://github.com/ussoewwin/CodeVoiceInput-Rust/releases/tag/v1.0.3) — 2026-12-30
+
+### System Tray Minimize, Single-Pass Vocab & MCP Tooling (18 Tools)
+- Added a pure Win32 notification-area **System Tray** (`src/tray.rs`, `Shell_NotifyIconW`, zero new external crates) with `minimize_to_tray` enabled by default (`config.json` and GUI toggle), hiding minimized windows via `SW_HIDE`, restoring on left-click, providing a right-click context menu (Show / Toggle Record / Release VRAM / Exit), and handling `TaskbarCreated` re-registration.
+- Added `find_self_main_hwnd()` and `post_close_window()` in `src/win32_io.rs` for clean tray hide/restore/exit lifecycle management.
+- Exported `DEFAULT_PROMPT_TERM_LIMIT = 35` in `src/vocab.rs` with `active_prompt_terms()` and `truncated_prompt_terms()`. Updated `edit_vocab` to promote newly added `add_prompt_terms` to the front by default (`promote_to_front: true`), and exposed `prompt_term_limit`, `active_prompt_terms_used`, `prompt_terms_truncated`, and `prompt_truncation_warning` in `get_vocab` / `edit_vocab`.
+- Replaced sequential literal `text.replace` loops in `src/vocab.rs` with a single-pass longest-match alternation `Regex` (with manual scanner fallback), preventing cascading substitutions across rules (e.g., `ダウンローダー` is preserved while `HSWQローダー` converts to `HSWQLoader`).
+- Added `auto_scan_enabled` and `auto_scan_dirs` support to MCP `update_config`, fixed missing live `minimize_to_tray` sync in `IpcUpdateConfig`, and added the **`rescan_dirs`** IPC op and MCP tool (with standalone fallback when connected to an older GUI instance).
+- Added `VocabTraceStep` and `VocabManager::postprocess_with_trace()` and exposed **`matched_rules`** trace output in `test_vocab` (`blocklist`, `prompt_echo`, `literal_guard`, `literal`, `regex`, `spoken_version`).
+- Updated `history.log` logging in `src/ui.rs` to append ` | RAW: <raw>` whenever post-processing alters the transcription output.
+- Added 1-generation **`vocab.prev.json`** backup creation before `VocabManager::save()` (gitignored `/vocab.prev.json`) and the **`restore_vocab_backup`** MCP tool (reversible swap + IPC force-reload), bringing the MCP server to **18 tools**.
+- Added 4 unit tests in `src/vocab.rs`, `notify_icon_data_x64_size` in `src/tray.rs`, and extended `code-voice-input-mcp.exe --self-test` for 18 tools, `update_config` `auto_scan_*` schema, `matched_rules`, `prompt_term_limit`, and `rescan_dirs`.
+
+---
+
 ## [v1.0.2](https://github.com/ussoewwin/CodeVoiceInput-Rust/releases/tag/v1.0.2) — 2026-12-30
 
 ### MCP Usability & Spoken Version Normalization

@@ -13,6 +13,21 @@
 
 ---
 
+## [v1.0.3](releases/v1.0.3.md) — 2026-12-30
+
+### タスクトレイ収納・単一パス辞書置換・MCP 拡張（18 ツール）
+- 純 Win32 通知領域 **タスクトレイ**（`src/tray.rs`、`Shell_NotifyIconW`、追加クレート依存ゼロ）を実装。`minimize_to_tray`（`config.json`・GUI 切替、既定 `true`）により最小化時に `SW_HIDE` でトレイへ収納し、左クリック復元・右クリックメニュー（表示 / 録音切替 / VRAM 解放 / 終了）・`TaskbarCreated` 再登録に対応。
+- `src/win32_io.rs` に `find_self_main_hwnd()` / `post_close_window()` を追加し、トレイ収納・復元・終了制御を整備。
+- `src/vocab.rs` に `DEFAULT_PROMPT_TERM_LIMIT = 35` と `active_prompt_terms()` / `truncated_prompt_terms()` を追加。`edit_vocab` の `add_prompt_terms` を既定で先頭優先配置（`promote_to_front: true`）し、`get_vocab` / `edit_vocab` で `prompt_term_limit`・`active_prompt_terms_used`・`prompt_terms_truncated`・`prompt_truncation_warning` を返却。
+- `src/vocab.rs` の逐次 `text.replace` を文字数降順の単一パス最長一致 `Regex`（上限超過時は手動最長一致スキャナーへフォールバック）へ置換し、ルール間の連鎖誤変換（例: `ダウンローダー` が `ダウンLoader` に崩れる問題）を根絶。
+- MCP `update_config` に `auto_scan_enabled` / `auto_scan_dirs` を追加し、`IpcUpdateConfig` の `minimize_to_tray` 同期漏れを修正。さらに **`rescan_dirs`** IPC op および MCP ツールを追加（旧 GUI 起動中はスタンドアロンスキャンへ自動フォールバック）。
+- `VocabTraceStep` / `VocabManager::postprocess_with_trace()` を追加し、`test_vocab` の返却に **`matched_rules`** トレース（`blocklist` / `prompt_echo` / `literal_guard` / `literal` / `regex` / `spoken_version`）を出力。
+- `src/ui.rs` の `history.log` 記録を拡張し、辞書後処理で結果が変化した行に ` | RAW: <raw>` を併記。
+- `VocabManager::save()` 前の 1 世代 **`vocab.prev.json`** バックアップ（`.gitignore` に `/vocab.prev.json` 追加）および **`restore_vocab_backup`** MCP ツール（現行ファイルとの可逆スワップ＋IPC 強制リロード）を追加し、MCP ツールを合計 **18 種**へ拡張。
+- `src/vocab.rs` に単体テスト 4 件、`src/tray.rs` に `notify_icon_data_x64_size` を追加し、`code-voice-input-mcp.exe --self-test` を 18 ツール・`auto_scan_*` スキーマ・`matched_rules`・`prompt_term_limit`・`rescan_dirs` 対応へ拡張。
+
+---
+
 ## [v1.0.2](releases/v1.0.2.md) — 2026-12-30
 
 ### MCP 使い勝手向上・読み上げバージョン正規化

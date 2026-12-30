@@ -11,7 +11,7 @@
   </tr>
 </table>
 
-<p align="center"><a href="CHANGELOG.md"><b>Changelog (v1.0.2)</b></a> · <a href="#system-requirements">System Requirements</a> · <a href="#quick-start">Quick Start</a></p>
+<p align="center"><a href="CHANGELOG.md"><b>Changelog (v1.0.3)</b></a> · <a href="#system-requirements">System Requirements</a> · <a href="#quick-start">Quick Start</a></p>
 
 A 100% native **Rust** (`eframe`/`egui`) Windows desktop voice input tool built for programming, technical writing, and local AI development workflows. No Python runtime required.
 
@@ -217,7 +217,7 @@ copy target\release\code-voice-input-mcp.exe .\code-voice-input-mcp.exe
 
 ## Changelog
 
-See [CHANGELOG.md](CHANGELOG.md) for the release history (latest: **v1.0.2**).
+See [CHANGELOG.md](CHANGELOG.md) for the release history (latest: **v1.0.3**).
 
 ---
 
