@@ -26,6 +26,8 @@ fn default_vad_threshold() -> f64 {
 #[serde(default)]
 pub struct AppConfig {
     pub hotkey: String,
+    #[serde(default)]
+    pub left_handed: bool,
     pub input_mode: String,
     pub swallow_hotkey: bool,
     pub auto_paste: bool,
@@ -63,6 +65,7 @@ impl Default for AppConfig {
     fn default() -> Self {
         Self {
             hotkey: "lctrl".to_string(),
+            left_handed: false,
             input_mode: "toggle".to_string(),
             swallow_hotkey: true,
             auto_paste: true,

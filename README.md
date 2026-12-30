@@ -23,7 +23,7 @@ Powered by **speech.cpp v0.19.0** (`speech.dll` C ABI) with a bundled **CUDA Fla
 |---|---|---|
 | **Left Sidebar** | Navigation & System Status | Switches between **メイン (Main)**, **モデル・GPU (Model & GPU)**, **辞書・誤変換 (Vocabulary)**, and **履歴・ログ (History)**. The pinned bottom status card displays the active state badge (`待機中` / `録音中` / `変換中`), loaded model (`Qwen3-ASR 1.7B (Q8_0)`), backend (`CUDA0 · FlashAttention`), Silero VAD v6.2 state, and the one-click **VRAM 解放 (Release VRAM)** button. |
 | **Top Right** | Voice Input Monitor | Shows the active hotkey gesture hint badge, the auto-detected target window title (`入力先`), a live **48-bar mirrored waveform visualizer** with monospace `RMS` readout, and the manual **録音開始 / 録音停止・入力** toggle button. |
-| **Middle Left** | Shortcut & Input Mode | Selects the global hotkey (`Left Ctrl`, `Right Ctrl`, `Ctrl+Shift+Space`, `Alt+Space`, `F9`) and input mode (**Toggle (ハンズフリー)** or **Push-to-Talk (長押し)**). |
+| **Middle Left** | Shortcut & Input Mode | Selects the global hotkey (`Left Ctrl`, `Right Ctrl`, `Ctrl+Shift+Space`, `Alt+Space`, `F9`), includes a **左利き (Left-handed)** checkbox that switches the control key between `Left Ctrl` and `Right Ctrl`, and toggles input mode (**Toggle (ハンズフリー)** or **Push-to-Talk (長押し)**). |
 | **Middle Right** | Behavior Options | Toggles floating HUD overlay, key swallowing, automatic `Ctrl+V` paste, clipboard restore, sound effects, Silero VAD v6.2, and Toggle silence auto-stop timeout (`0 ms` = manual stop). |
 | **Bottom** | Latest Recognition Result | Displays the transcribed and post-processed text (with `RAW:` diff when dictionary rules modified the output), timing/VAD/hint badges, and action buttons for **入力先へ再貼り付け (Ctrl+V)**, **コピー (Copy)**, and **フォルダを開く (Open Folder)**. |
 
@@ -33,10 +33,11 @@ Powered by **speech.cpp v0.19.0** (`speech.dll` C ABI) with a bundled **CUDA Fla
 
 - **Zero Python, Single Native App**: Runs completely in Rust with bundled `speech.cpp` Vulkan/CPU and CUDA runtimes (`runtime/speech/`, `runtime/speech-cuda/`) and `Zen Maru Gothic` Japanese fonts.
 - **CUDA FlashAttention Acceleration**: Automatically selects `runtime/speech-cuda/` (`CUDA0`, `GGML_CUDA_CUBLAS_COMPUTE_TYPE=bf16`, `GGML_CUDA_MMQ_PREC=q8`) when NVIDIA CUDA 13 runtime DLLs are available; falls back to `runtime/speech/` (Vulkan/CPU) otherwise.
-- **Combo-Safe `Left Ctrl` Hands-Free Toggle**:
+- **Combo-Safe `Left Ctrl` / `Right Ctrl` Hands-Free Toggle**:
   - Hold `Left Ctrl` alone for ~0.22 s to start recording (release immediately and speak hands-free), then tap `Left Ctrl` once to stop, transcribe, and auto-paste.
+  - Enable the **左利き (Left-handed)** checkbox to switch the recording start/stop control key from `Left Ctrl` to `Right Ctrl` with identical combo-safe hold/tap behavior.
   - Standard shortcuts (`Ctrl+C`, `Ctrl+V`, `Ctrl+Z`, `Ctrl+A`, `Ctrl+S`) pass through natively without triggering or swallowing input.
-  - Also supports `Right Ctrl` hijack, `Alt+Space` hijack, `Ctrl+Shift+Space`, `F9`, and Push-to-Talk mode.
+  - Also supports `Alt+Space` hijack, `Ctrl+Shift+Space`, `F9`, and Push-to-Talk mode.
 - **Direct Auto-Paste Into Any App**:
   - Tracks the last external foreground window (`target_hwnd`) and restores focus before sending stepped `SendInput` `Ctrl+V` with hardware scan codes (`MapVirtualKeyW`), ensuring reliable input into Electron / Chromium / WebView2 chat boxes and native editors.
   - Preserves and restores clipboard text after paste (configurable delay, default `450 ms`).

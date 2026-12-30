@@ -24,7 +24,7 @@ const WM_SYSKEYDOWN: usize = 0x0104;
 const WM_SYSKEYUP: usize = 0x0105;
 const WM_QUIT: u32 = 0x0012;
 const WM_TIMER: u32 = 0x0113;
-const WM_APP_ARM_LCTRL: u32 = 0x8003;
+const WM_APP_ARM_CTRL: u32 = 0x8003;
 const LLKHF_INJECTED: u32 = 0x10;
 const LLKHF_ALTDOWN: u32 = 0x20;
 
@@ -546,9 +546,9 @@ struct HookShared {
     swallow_hotkey: bool,
     is_trigger_held: bool,
     is_recording: bool,
-    lctrl_pending: bool,
-    lctrl_used_as_combo: bool,
-    lctrl_started: bool,
+    ctrl_pending: bool,
+    ctrl_used_as_combo: bool,
+    ctrl_started: bool,
     thread_id: u32,
     hook_handle: usize,
     sender: Option<Sender<HotkeyEvent>>,
@@ -563,9 +563,9 @@ fn hook_shared() -> &'static Mutex<HookShared> {
             swallow_hotkey: true,
             is_trigger_held: false,
             is_recording: false,
-            lctrl_pending: false,
-            lctrl_used_as_combo: false,
-            lctrl_started: false,
+            ctrl_pending: false,
+            ctrl_used_as_combo: false,
+            ctrl_started: false,
             thread_id: 0,
             hook_handle: 0,
             sender: None,
@@ -608,46 +608,52 @@ unsafe extern "system" fn ll_keyboard_proc(n_code: i32, w_param: usize, l_param:
         {
             if let Ok(mut st) = hook_shared().lock() {
                 hhk = st.hook_handle;
-                let is_lctrl_mode = st.hotkey.eq_ignore_ascii_case("lctrl");
-                if is_lctrl_mode {
-                    // Never swallow VK_LCONTROL so Ctrl+C / Ctrl+V / Ctrl+Z etc. work natively.
-                    if kb.vk_code == VK_LCONTROL as u32 {
+                let ctrl_hold_vk = if st.hotkey.eq_ignore_ascii_case("lctrl") {
+                    Some(VK_LCONTROL as u32)
+                } else if st.hotkey.eq_ignore_ascii_case("rctrl") {
+                    Some(VK_RCONTROL)
+                } else {
+                    None
+                };
+                if let Some(target_vk) = ctrl_hold_vk {
+                    // Never swallow VK_LCONTROL / VK_RCONTROL so Ctrl+C / Ctrl+V / Ctrl+Z etc. work natively.
+                    if kb.vk_code == target_vk {
                         if is_down && !st.is_trigger_held {
                             st.is_trigger_held = true;
-                            st.lctrl_pending = true;
-                            st.lctrl_used_as_combo = false;
-                            st.lctrl_started = false;
+                            st.ctrl_pending = true;
+                            st.ctrl_used_as_combo = false;
+                            st.ctrl_started = false;
                             arm_timer_tid = st.thread_id;
                         } else if is_up && st.is_trigger_held {
                             st.is_trigger_held = false;
                             if st.input_mode.eq_ignore_ascii_case("push_to_talk") {
-                                st.lctrl_pending = false;
-                                if st.lctrl_started {
-                                    st.lctrl_started = false;
+                                st.ctrl_pending = false;
+                                if st.ctrl_started {
+                                    st.ctrl_started = false;
                                     if let Some(tx) = &st.sender {
                                         emit = Some((tx.clone(), HotkeyEvent::Stop));
                                     }
                                 }
                             } else {
-                                // In toggle mode, a quick single Left Ctrl tap stops an active recording.
-                                if st.lctrl_pending
-                                    && !st.lctrl_used_as_combo
-                                    && !st.lctrl_started
+                                // In toggle mode, a quick single Ctrl tap stops an active recording.
+                                if st.ctrl_pending
+                                    && !st.ctrl_used_as_combo
+                                    && !st.ctrl_started
                                     && st.is_recording
                                 {
                                     if let Some(tx) = &st.sender {
                                         emit = Some((tx.clone(), HotkeyEvent::Toggle));
                                     }
                                 }
-                                st.lctrl_pending = false;
-                                st.lctrl_started = false;
+                                st.ctrl_pending = false;
+                                st.ctrl_started = false;
                             }
                         }
                     } else if is_down && st.is_trigger_held {
-                        st.lctrl_used_as_combo = true;
-                        st.lctrl_pending = false;
-                        if st.input_mode.eq_ignore_ascii_case("push_to_talk") && st.lctrl_started {
-                            st.lctrl_started = false;
+                        st.ctrl_used_as_combo = true;
+                        st.ctrl_pending = false;
+                        if st.input_mode.eq_ignore_ascii_case("push_to_talk") && st.ctrl_started {
+                            st.ctrl_started = false;
                             if let Some(tx) = &st.sender {
                                 emit = Some((tx.clone(), HotkeyEvent::Cancel));
                             }
@@ -711,7 +717,7 @@ unsafe extern "system" fn ll_keyboard_proc(n_code: i32, w_param: usize, l_param:
         }
 
         if arm_timer_tid != 0 {
-            PostThreadMessageW(arm_timer_tid, WM_APP_ARM_LCTRL, 0, 0);
+            PostThreadMessageW(arm_timer_tid, WM_APP_ARM_CTRL, 0, 0);
         }
         if let Some((tx, ev)) = emit {
             let _ = tx.send(ev);
@@ -744,9 +750,9 @@ impl GlobalHotkeyHook {
             st.input_mode = input_mode.trim().to_ascii_lowercase();
             st.swallow_hotkey = swallow_hotkey;
             st.is_trigger_held = false;
-            st.lctrl_pending = false;
-            st.lctrl_used_as_combo = false;
-            st.lctrl_started = false;
+            st.ctrl_pending = false;
+            st.ctrl_used_as_combo = false;
+            st.ctrl_started = false;
             st.sender = Some(sender);
         }
 
@@ -787,28 +793,29 @@ impl GlobalHotkeyHook {
                     time: 0,
                     pt: POINT { x: 0, y: 0 },
                 };
-                let mut lctrl_timer_id: usize = 0;
+                let mut ctrl_timer_id: usize = 0;
                 unsafe {
                     while GetMessageW(&mut msg, ptr::null_mut(), 0, 0) > 0 {
-                        if msg.message == WM_APP_ARM_LCTRL {
-                            if lctrl_timer_id != 0 {
-                                KillTimer(ptr::null_mut(), lctrl_timer_id);
+                        if msg.message == WM_APP_ARM_CTRL {
+                            if ctrl_timer_id != 0 {
+                                KillTimer(ptr::null_mut(), ctrl_timer_id);
                             }
-                            lctrl_timer_id = SetTimer(ptr::null_mut(), 0, 220, ptr::null_mut());
+                            ctrl_timer_id = SetTimer(ptr::null_mut(), 0, 220, ptr::null_mut());
                             continue;
                         }
-                        if msg.message == WM_TIMER && msg.w_param == lctrl_timer_id && lctrl_timer_id != 0 {
-                            KillTimer(ptr::null_mut(), lctrl_timer_id);
-                            lctrl_timer_id = 0;
+                        if msg.message == WM_TIMER && msg.w_param == ctrl_timer_id && ctrl_timer_id != 0 {
+                            KillTimer(ptr::null_mut(), ctrl_timer_id);
+                            ctrl_timer_id = 0;
                             let mut emit: Option<(Sender<HotkeyEvent>, HotkeyEvent)> = None;
                             if let Ok(mut st) = hook_shared().lock() {
-                                if st.hotkey.eq_ignore_ascii_case("lctrl")
+                                if (st.hotkey.eq_ignore_ascii_case("lctrl")
+                                    || st.hotkey.eq_ignore_ascii_case("rctrl"))
                                     && st.is_trigger_held
-                                    && st.lctrl_pending
-                                    && !st.lctrl_used_as_combo
+                                    && st.ctrl_pending
+                                    && !st.ctrl_used_as_combo
                                 {
-                                    st.lctrl_pending = false;
-                                    st.lctrl_started = true;
+                                    st.ctrl_pending = false;
+                                    st.ctrl_started = true;
                                     let ev = if st.input_mode.eq_ignore_ascii_case("push_to_talk") {
                                         HotkeyEvent::Start
                                     } else {
@@ -827,8 +834,8 @@ impl GlobalHotkeyHook {
                         TranslateMessage(&msg);
                         DispatchMessageW(&msg);
                     }
-                    if lctrl_timer_id != 0 {
-                        KillTimer(ptr::null_mut(), lctrl_timer_id);
+                    if ctrl_timer_id != 0 {
+                        KillTimer(ptr::null_mut(), ctrl_timer_id);
                     }
                     UnhookWindowsHookEx(hhk);
                 }
@@ -866,9 +873,9 @@ impl GlobalHotkeyHook {
             st.input_mode = input_mode.trim().to_ascii_lowercase();
             st.swallow_hotkey = swallow_hotkey;
             st.is_trigger_held = false;
-            st.lctrl_pending = false;
-            st.lctrl_used_as_combo = false;
-            st.lctrl_started = false;
+            st.ctrl_pending = false;
+            st.ctrl_used_as_combo = false;
+            st.ctrl_started = false;
         }
     }
 

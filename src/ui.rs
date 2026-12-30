@@ -632,8 +632,10 @@ impl VoiceInputGui {
             let hk_name = win32_io::hotkey_label(&self.cfg.hotkey);
             let gesture = if self.cfg.input_mode.eq_ignore_ascii_case("push_to_talk") {
                 format!("[{hk_name}] 長押し中のみ録音 → 離すと自動入力")
-            } else if self.cfg.hotkey.eq_ignore_ascii_case("lctrl") {
-                "[Left Ctrl] 少し長押しで開始 → もう一回押すと自動入力".to_string()
+            } else if self.cfg.hotkey.eq_ignore_ascii_case("lctrl")
+                || self.cfg.hotkey.eq_ignore_ascii_case("rctrl")
+            {
+                format!("[{hk_name}] 少し長押しで開始 → もう一回押すと自動入力")
             } else {
                 format!("[{hk_name}] 押して開始 → 再押しで自動入力")
             };
@@ -751,7 +753,22 @@ impl VoiceInputGui {
             // Left card: Hotkey & Input mode
             card_frame(&mut cols[0], |ui| {
                 ui.set_min_height(152.0);
-                ui.label(egui::RichText::new("ショートカット & 入力方式").font(bold_font(14.5)).color(TEXT_PRIMARY));
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new("ショートカット & 入力方式").font(bold_font(14.5)).color(TEXT_PRIMARY));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let resp = ui
+                            .checkbox(&mut self.cfg.left_handed, "左利き")
+                            .on_hover_text("有効にすると録音開始・終了のコントロールキーを Left Ctrl から Right Ctrl へ切り替えます");
+                        if resp.changed() {
+                            self.cfg.hotkey = if self.cfg.left_handed {
+                                "rctrl".to_string()
+                            } else {
+                                "lctrl".to_string()
+                            };
+                            changed = true;
+                        }
+                    });
+                });
                 ui.add_space(6.0);
                 ui.label(egui::RichText::new("起動キー").size(12.0).color(TEXT_MUTED));
                 ui.horizontal_wrapped(|ui| {
@@ -766,6 +783,11 @@ impl VoiceInputGui {
                         let sel = self.cfg.hotkey.eq_ignore_ascii_case(key);
                         if seg_pill_button(ui, lbl, sel) && !sel {
                             self.cfg.hotkey = key.to_string();
+                            if key == "rctrl" {
+                                self.cfg.left_handed = true;
+                            } else if key == "lctrl" {
+                                self.cfg.left_handed = false;
+                            }
                             changed = true;
                         }
                     }
@@ -861,6 +883,16 @@ impl VoiceInputGui {
                 let box_h = (ui.available_height() - footer_reserve).max(76.0);
 
                 let mut text = snap.last_text.clone();
+                let hk_name = win32_io::hotkey_label(&self.cfg.hotkey);
+                let result_hint = if self.cfg.input_mode.eq_ignore_ascii_case("push_to_talk") {
+                    format!("チャット欄をクリック → [{hk_name}] を長押しして話す → 離すと自動入力されます。")
+                } else if self.cfg.hotkey.eq_ignore_ascii_case("lctrl")
+                    || self.cfg.hotkey.eq_ignore_ascii_case("rctrl")
+                {
+                    format!("チャット欄をクリック → [{hk_name}] を少し長押しで開始 → もう一回押すと自動入力されます。")
+                } else {
+                    format!("チャット欄をクリック → [{hk_name}] を押して開始 → 再押しで自動入力されます。")
+                };
                 egui::Frame::NONE
                     .fill(BG_WELL)
                     .stroke(egui::Stroke::new(1.0, BORDER_WELL))
@@ -872,7 +904,7 @@ impl VoiceInputGui {
                             egui::TextEdit::multiline(&mut text)
                                 .frame(egui::Frame::NONE)
                                 .font(egui::FontId::new(15.0, egui::FontFamily::Proportional))
-                                .hint_text("チャット欄をクリック → [Left Ctrl] を少し長押しで開始 → もう一回押すと自動入力されます。"),
+                                .hint_text(result_hint),
                         );
                     });
 
@@ -1617,6 +1649,8 @@ fn worker_loop(
                             "離すと自動入力"
                         } else if cfg.hotkey.eq_ignore_ascii_case("lctrl") {
                             "左Ctrlで停止"
+                        } else if cfg.hotkey.eq_ignore_ascii_case("rctrl") {
+                            "右Ctrlで停止"
                         } else {
                             "停止で自動入力"
                         };
@@ -2057,6 +2091,8 @@ fn worker_loop(
                                 "離すと自動入力"
                             } else if cfg.hotkey.eq_ignore_ascii_case("lctrl") {
                                 "左Ctrlで停止"
+                            } else if cfg.hotkey.eq_ignore_ascii_case("rctrl") {
+                                "右Ctrlで停止"
                             } else {
                                 "停止で自動入力"
                             };

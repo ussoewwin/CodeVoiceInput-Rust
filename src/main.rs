@@ -142,16 +142,27 @@ fn run_self_test(root: &PathBuf) -> i32 {
         Err(err) => check("5. winmm capture + trim_silence", false, err),
     }
 
-    // 6. WH_KEYBOARD_LL hook start/stop
-    let (tx, _rx) = mpsc::channel();
-    match win32_io::GlobalHotkeyHook::start("lctrl", "push_to_talk", true, tx) {
-        Ok(mut hook) => {
-            thread::sleep(Duration::from_millis(80));
-            hook.stop();
-            check("6. WH_KEYBOARD_LL hook (lctrl PTT)", true, "started and stopped cleanly".to_string());
+    // 6. WH_KEYBOARD_LL hook start/stop (lctrl PTT, then rctrl Toggle sequentially)
+    let mut hook_ok = true;
+    let mut hook_detail = String::new();
+    for (hk, mode) in [("lctrl", "push_to_talk"), ("rctrl", "toggle")] {
+        let (tx, _rx) = mpsc::channel();
+        match win32_io::GlobalHotkeyHook::start(hk, mode, true, tx) {
+            Ok(mut hook) => {
+                thread::sleep(Duration::from_millis(60));
+                hook.stop();
+            }
+            Err(err) => {
+                hook_ok = false;
+                hook_detail = format!("{hk}/{mode}: {err}");
+                break;
+            }
         }
-        Err(err) => check("6. WH_KEYBOARD_LL hook (lctrl PTT)", false, err),
     }
+    if hook_ok {
+        hook_detail = "lctrl PTT + rctrl Toggle started and stopped cleanly".to_string();
+    }
+    check("6. WH_KEYBOARD_LL hook (lctrl + rctrl)", hook_ok, hook_detail);
 
     // 7. Floating HUD overlay lifecycle
     match hud::FloatingHud::start() {
