@@ -81,7 +81,7 @@ Python 依存ゼロ・100% ネイティブ **Rust** (`eframe`/`egui`) で動作�
 | **OpenGL 対応ディスプレイドライバ** | `eframe` GUI 描画用（`OPENGL32.dll`）。通常の Windows グラフィックドライバが入っていれば問題ありません。 |
 | **マイク** | Windows で認識されている音声入力デバイス（`winmm.dll`、16 kHz モノラル PCM で録音） |
 | **システム RAM** | 最低 8 GB（16 GB 以上推奨） |
-| **ストレージ空き容量** | リポジトリ本体（exe＋同梱ランタイム）**約 132 MB** ＋ ダウンロードした GGUF モデル 1 本あたり **約 0.66〜2.29 GB**（`models/` に保存） |
+| **ストレージ空き容量** | リポジトリの追跡ファイル全体（exe＋同梱ランタイム＋フォント・画像＋ソース）**約 143 MB**（`git clone` 時は `.git` 履歴分が加わります）＋ ダウンロードした GGUF モデル 1 本あたり **約 0.66〜2.29 GB**（`models/` に保存） |
 | **インターネット接続** | 初回のモデルダウンロード（`speech.exe pull`）時のみ必要。通常利用時は完全オフライン動作 |
 | **管理者権限（UAC）** | `code-voice-input.exe` には `requireAdministrator` マニフェストを埋め込み済み（`start_gui.vbs` も `runas` で昇格起動）。起動時の UAC 確認を許可すると、通常権限・管理者権限の両アプリに対してホットキー監視と `Ctrl+V` 自動入力が動作します（UIPI 対応）。 |
 
@@ -89,7 +89,7 @@ Python 依存ゼロ・100% ネイティブ **Rust** (`eframe`/`egui`) で動作�
 
 | モード | 対象ハードウェア | 追加で必要なもの | VRAM 目安 | おすすめモデル |
 |---|---|---|---|---|
-| **CUDA FlashAttention**（最速・推奨） | **NVIDIA RTX 50 シリーズ（Blackwell）**<br>※同梱 `ggml-cuda.dll` は `sm_120a` ターゲット | 1. CUDA 13 対応 NVIDIA ドライバ<br>2. **[CUDA Toolkit 13.x](https://developer.nvidia.com/cuda-downloads)**（`cublas64_13.dll` / `cudart64_13.dll` / `nvcudart_hybrid64.dll` を `CUDA_PATH` または `%ProgramFiles%\NVIDIA GPU Computing Toolkit\CUDA\v*\bin\x64` から自動検出） | `qwen3-asr-1.7b:q8_0`：**空き約 3 GB 以上**<br>`qwen3-asr-0.6b:q8_0`：**空き約 1.5 GB 以上** | `qwen3-asr-1.7b:q8_0` |
+| **CUDA FlashAttention**（最速・推奨） | **NVIDIA RTX 50 シリーズ（Blackwell）**<br>※同梱 `ggml-cuda.dll` は `sm_120a` ターゲット | 1. CUDA 13 対応 NVIDIA ドライバ<br>2. **[CUDA Toolkit 13.x](https://developer.nvidia.com/cuda-downloads)**（`cublas64_13.dll` / `cublasLt64_13.dll` / `cudart64_13.dll` を `CUDA_PATH` または `%ProgramFiles%\NVIDIA GPU Computing Toolkit\CUDA\v*\bin\x64` から自動検出） | `qwen3-asr-1.7b:q8_0`：**空き約 3 GB 以上**<br>`qwen3-asr-0.6b:q8_0`：**空き約 1.5 GB 以上** | `qwen3-asr-1.7b:q8_0` |
 | **Vulkan GPU**（自動フォールバック） | **RTX 20/30/40**・AMD・Intel GPU | Vulkan 対応 GPU ドライバ（`vulkan-1.dll`）。**CUDA Toolkit は不要。**<br>※RTX 20/30/40 は `speech.cpp` を対象 SM で再ビルドしない限り自動的にこちらへ切り替わります。 | モデルに依存 | `qwen3-asr-0.6b:q8_0` / `haas-ja-v1.0:q8_0` |
 | **CPU 専用**（GPU 不要） | 任意の `x86_64` CPU（同梱 `ggml-cpu-*.dll` で SSE4.2 / AVX2 / AVX-512 を自動選択） | 上記「全環境で必須」以外は **不要** | **VRAM 0 MB** | `haas-ja-v1.0:q8_0` ＋ `Silero VAD v6.2` |
 
@@ -108,11 +108,11 @@ Python 依存ゼロ・100% ネイティブ **Rust** (`eframe`/`egui`) で動作�
 
 | モデル ID | サイズ | 実行経路 | 語彙強化方式 | 特徴 |
 |---|---|---|---|---|
-| `qwen3-asr-1.7b:q8_0` | 2.18 GB | CUDA0 FlashAttention | `prompt` | 既定モデル。日英混じり・技術用語に最高精度 |
-| `qwen3-asr-0.6b:q8_0` | 0.84 GB | CUDA0 FlashAttention | `prompt` | 軽量・高速な日英モデル |
-| `haas-ja-v1.0:q8_0` | 0.66 GB | CPU（VRAM 0・約 53 ms） | `keywords` + `keywords_alpha` + `keywords_guard` | 日本語特化・固有名詞の直接スコアブースト対応 |
-| `reazonspeech-v2:q8_0` | 0.66 GB | CUDA0 / CPU | — | 日本語 FastConformer |
-| `cohere-transcribe-2.0:q8_0` | 2.29 GB | CUDA0 | — | 多言語バッチ認識向け |
+| `qwen3-asr-1.7b:q8_0` | 2.18 GB | CUDA0 FlashAttention / Vulkan / CPU | `prompt` | 既定モデル。日英混じり・技術用語に最高精度 |
+| `qwen3-asr-0.6b:q8_0` | 0.84 GB | CUDA0 FlashAttention / Vulkan / CPU | `prompt` | 軽量・高速な日英モデル |
+| `haas-ja-v1.0:q8_0` | 0.66 GB | CPU（VRAM 0 MB・約 53 ms） | `keywords` + `keywords_alpha` + `keywords_guard` | 日本語特化・固有名詞の直接スコアブースト対応 |
+| `reazonspeech-v2:q8_0` | 0.66 GB | CUDA0 / Vulkan / CPU | — | 日本語 FastConformer |
+| `cohere-transcribe-2.0:q8_0` | 2.29 GB | CUDA0 / Vulkan / CPU | — | 多言語バッチ認識向け |
 
 ### Silero VAD v6.2（任意・推奨）
 
@@ -121,7 +121,7 @@ Python 依存ゼロ・100% ネイティブ **Rust** (`eframe`/`egui`) で動作�
 ```powershell
 $env:SPEECH_MODEL_DIR = ".\models"
 $env:SPEECH_NO_UPDATE_CHECK = "1"
-.\runtime\speech-cuda\speech.exe pull silero-vad
+.\runtime\speech\speech.exe pull silero-vad
 ```
 
 未配置の場合は内蔵の RMS 無音トリミングで動作します。
@@ -139,12 +139,15 @@ $env:SPEECH_NO_UPDATE_CHECK = "1"
    - `cudart64_13.dll`・`cublas64_13.dll`・`cublasLt64_13.dll` はリポジトリに含まれないため、アプリは `CUDA_PATH` または `%ProgramFiles%\NVIDIA GPU Computing Toolkit\CUDA\v*\bin\x64` から自動検出します。
    - ※RTX 20/30/40・AMD・Intel・CPU 専用環境ではこの手順は不要です（自動で Vulkan/CPU を使用します）。
 3. **本リポジトリをクローン／ダウンロードする**
-   - 書き込み可能なフォルダ（例：`C:\Tools\CodeVoiceInput-Rust`）へ展開します。ビルド済み `code-voice-input.exe`・`code-voice-input-mcp.exe`・`runtime/` は同梱済みです。
+   - GitHub Releases には個別バイナリ ZIP を添付していません。Git が入っていない場合は GitHub ページの **Code → Download ZIP** から取得し、書き込み可能なフォルダ（例：`C:\Tools\CodeVoiceInput-Rust`）へ展開してください。Git がある場合は `git clone https://github.com/ussoewwin/CodeVoiceInput-Rust.git` で取得できます。ビルド済み `code-voice-input.exe`・`code-voice-input-mcp.exe`・`runtime/` は同梱済みです。
 4. **アプリを起動する**
-   - `start_gui.vbs`（または `code-voice-input.exe`）をダブルクリックし、UAC の確認画面で「はい」を選びます。
+   - **`code-voice-input.exe`** を直接ダブルクリックし（`requireAdministrator` マニフェスト内蔵）、UAC の確認画面で「はい」を選びます。
+   - （補足）`start_gui.vbs` も同梱していますが、Windows 11 24H2 以降では VBScript が非推奨／オプション機能化されているため、`.exe` の直接起動を標準としています。
+   - 初回起動時は未署名実行ファイルに対する Windows **SmartScreen**（「詳細情報」→「実行」）や、セキュリティソフトのマイク許可確認が表示される場合があります。
    - 左サイドバー下部のステータス表示で、認識されたバックエンド（`CUDA0 · FlashAttention` または `Vulkan/CPU`）を確認できます。
 5. **音声モデルをダウンロードする（初回のみ）**
-   - **「モデル・GPU」** タブを開き、CUDA 環境なら **`Qwen3-ASR 1.7B (Q8_0)`**、CPU 専用（VRAM 0）なら **`Haas-ASR JA v1.0 (Q8_0)`** をダウンロードします。
+   - 初回起動時はモデル未取得のため「未ロード」状態で、既定選択は **`qwen3-asr-1.7b:q8_0`** になっています。
+   - **「モデル・GPU」** タブを開き、CUDA 環境なら **`Qwen3-ASR 1.7B (Q8_0)`** をダウンロードしてください。CPU 専用（**VRAM 0 MB**）で動かす場合は、**`Haas-ASR JA v1.0 (Q8_0)`** を選んでダウンロード・切替を行ってください。
    - （任意）上のコマンドで **Silero VAD v6.2** も入れておくと、無音や打鍵音が自動で除外されます。
 6. **任意の入力欄で音声入力する**
    - 入力したいチャット欄やエディタをクリックしてカーソルを置きます。
@@ -160,6 +163,7 @@ $env:SPEECH_NO_UPDATE_CHECK = "1"
 | `VCRUNTIME140.dll` が見つからないと表示される | **Microsoft Visual C++ 2015–2022 再頒布可能パッケージ（x64）** をインストールしてください。 |
 | RTX 50 なのにサイドバーが `Vulkan/CPU` になる | **CUDA Toolkit 13.x** の導入を確認し、`.\code-voice-input.exe devices` で検出結果を確認してください。 |
 | モデルがダウンロードできない | ネット接続、`models/` フォルダへの書込権限、セキュリティソフトによる `speech.exe` のブロック有無を確認してください。 |
+| `RMS` が `0.0000` のまま録音されない | Windows の **「設定 → プライバシーとセキュリティ → マイク」** で **「デスクトップ アプリにマイクへのアクセスを許可する」** をオンにし、使用マイク設定を確認してください。 |
 | 自動貼り付けが入らない | UAC 昇格付きで起動していること、および波形上部の **「入力先」** に対象ウィンドウ名が表示されていることを確認してください。 |
 
 ---
@@ -176,7 +180,7 @@ $env:SPEECH_NO_UPDATE_CHECK = "1"
 
 ## ソースからのビルド
 
-要件: Windows 10/11 x64、Rust（`x86_64-pc-windows-msvc`）
+要件: Windows 10/11 x64、Rust（`x86_64-pc-windows-msvc`）、および **Visual Studio Build Tools**（C++ ワークロード / MSVC リンカ＋`build.rs` が必須とする Windows SDK `rc.exe`）
 
 ```powershell
 git clone https://github.com/ussoewwin/CodeVoiceInput-Rust.git
@@ -199,7 +203,7 @@ copy target\release\code-voice-input-mcp.exe .\code-voice-input-mcp.exe
 {
   "mcpServers": {
     "code_voice_input": {
-      "command": "D:\\USERFILES\\CodeVoiceInput-Rust\\code-voice-input-mcp.exe",
+      "command": "C:\\Tools\\CodeVoiceInput-Rust\\code-voice-input-mcp.exe",
       "args": [],
       "type": "stdio"
     }
