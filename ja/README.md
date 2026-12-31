@@ -11,7 +11,7 @@
   </tr>
 </table>
 
-<p align="center"><a href="CHANGELOG.md"><b>変更履歴 / Changelog (v1.0.3)</b></a> · <a href="#動作環境">動作環境</a> · <a href="#クイックスタート">クイックスタート</a></p>
+<p align="center"><a href="CHANGELOG.md"><b>変更履歴 / Changelog (v1.0.3)</b></a> · <a href="#動作環境">動作環境</a> · <a href="#クイックスタートゼロからの手順">クイックスタート</a></p>
 
 Python 依存ゼロ・100% ネイティブ **Rust** (`eframe`/`egui`) で動作する、プログラミング・技術文書・ローカル AI 開発向けの Windows 常駐音声入力ツールです。
 
@@ -60,27 +60,51 @@ Python 依存ゼロ・100% ネイティブ **Rust** (`eframe`/`egui`) で動作�
 
 ## 動作環境
 
-| 項目 | 要件・備考 |
+何もない Windows 10/11 環境（ゼロの状態）から動かすために、**「すでに同梱されていて不要なもの」**・**「全員必須のもの」**・**「GPU/CPU ごとの構成」** を分けて整理しています。
+
+### すでに同梱済み（個別インストール不要）
+
+| 項目 | 状態 |
+|---|---|
+| `code-voice-input.exe` / `code-voice-input-mcp.exe` | 同梱済み（リポジトリ直下にビルド済み実行ファイルあり） |
+| `speech.cpp v0.19.0` ランタイム（`runtime/speech-cuda/`・`runtime/speech/`） | 同梱済み（約 `112.2 MB`：CUDA / Vulkan / CPU DLL 一式） |
+| 日本語 UI フォント（`Zen Maru Gothic`）・アセット | 同梱済み |
+| **Python** | **不要**（100% ネイティブ Rust） |
+| **Rust / Visual Studio Build Tools** | **通常利用では不要**（ソースから自分でビルドする場合のみ必要） |
+
+### 全環境で必須（最低限必要なもの）
+
+| 項目 | 要件・準備方法 |
 |---|---|
 | **OS** | Windows 10 / 11（64bit、`x86_64`） |
-| **Python** | 不要（100% ネイティブ Rust） |
-| **ランタイムライブラリ** | Microsoft Visual C++ 再頒布可能パッケージ（x64、`VCRUNTIME140.dll`）、OpenGL 対応ディスプレイドライバ（`eframe` GUI 用） |
-| **マイク** | Windows 標準の音声入力デバイス（`winmm.dll`、16 kHz モノラル PCM） |
-| **GPU — CUDA FlashAttention**（`runtime/speech-cuda/`） | NVIDIA Blackwell GPU（RTX 50 シリーズ。同梱 `ggml-cuda.dll` は `sm_120a` ターゲット）、CUDA 13 対応ドライバ、および **CUDA Toolkit 13.x**（`cublas64_13.dll` / `cudart64_13.dll` を `CUDA_PATH` または `%ProgramFiles%\NVIDIA GPU Computing Toolkit\CUDA\v*\bin\x64` から自動検出）。RTX 20/30/40 など他世代の NVIDIA GPU は、`speech.cpp` を対象 SM アーキテクチャで再ビルドしない限り同梱の Vulkan/CPU ランタイムへ自動フォールバックします。 |
-| **GPU / CPU フォールバック**（`runtime/speech/`） | Vulkan 対応 GPU（NVIDIA / AMD / Intel）または `x86_64` CPU（同梱 `ggml-cpu-*.dll` により SSE4.2 / AVX2 / AVX-512 を自動選択）。`haas-ja-v1.0:q8_0` と `Silero VAD v6.2` は CPU のみ・**VRAM 0 MB** で動作します。 |
-| **VRAM** | `qwen3-asr-1.7b:q8_0` は空き約 3 GB 以上推奨（`qwen3-asr-0.6b:q8_0` は約 1.5 GB 以上）。CPU 専用運用（`haas-ja-v1.0:q8_0` + Silero VAD）は **VRAM 0 MB** |
+| **Microsoft Visual C++ 再頒布可能パッケージ（x64）** | **必須**（`VCRUNTIME140.dll`。GUI・MCP 両バイナリが利用）。未導入の場合は [Microsoft Learn](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist) から **2015–2022（x64）** をインストールしてください。 |
+| **OpenGL 対応ディスプレイドライバ** | `eframe` GUI 描画用（`OPENGL32.dll`）。通常の Windows グラフィックドライバが入っていれば問題ありません。 |
+| **マイク** | Windows で認識されている音声入力デバイス（`winmm.dll`、16 kHz モノラル PCM で録音） |
 | **システム RAM** | 最低 8 GB（16 GB 以上推奨） |
-| **ストレージ** | アプリ本体・同梱ランタイム約 120 MB ＋ ダウンロードした GGUF モデル 1 本あたり約 0.7〜2.5 GB（`models/`） |
-| **ネットワーク** | 初回のモデルダウンロード時（`speech.exe pull`）のみ必要。通常利用時は完全オフライン動作 |
-| **ソースビルド時**（任意） | Rust（`x86_64-pc-windows-msvc`）＋ Visual Studio Build Tools（MSVC） |
+| **ストレージ空き容量** | リポジトリ本体（exe＋同梱ランタイム）**約 132 MB** ＋ ダウンロードした GGUF モデル 1 本あたり **約 0.66〜2.29 GB**（`models/` に保存） |
+| **インターネット接続** | 初回のモデルダウンロード（`speech.exe pull`）時のみ必要。通常利用時は完全オフライン動作 |
+| **管理者権限（UAC）** | `code-voice-input.exe` には `requireAdministrator` マニフェストを埋め込み済み（`start_gui.vbs` も `runas` で昇格起動）。起動時の UAC 確認を許可すると、通常権限・管理者権限の両アプリに対してホットキー監視と `Ctrl+V` 自動入力が動作します（UIPI 対応）。 |
 
-> **管理者権限（UIPI）対応**: `code-voice-input.exe` には Windows UAC の `requireAdministrator` マニフェストが埋め込まれており（`start_gui.vbs` も `runas` で昇格起動）、自動的に管理者権限で起動します。これにより、通常権限・管理者権限を問わずあらゆるアプリに対してホットキー監視と `SendInput`（`Ctrl+V`）自動入力が確実に動作します。
+### 実行モード別の追加要件（どれか 1 つを選択）
+
+| モード | 対象ハードウェア | 追加で必要なもの | VRAM 目安 | おすすめモデル |
+|---|---|---|---|---|
+| **CUDA FlashAttention**（最速・推奨） | **NVIDIA RTX 50 シリーズ（Blackwell）**<br>※同梱 `ggml-cuda.dll` は `sm_120a` ターゲット | 1. CUDA 13 対応 NVIDIA ドライバ<br>2. **[CUDA Toolkit 13.x](https://developer.nvidia.com/cuda-downloads)**（`cublas64_13.dll` / `cudart64_13.dll` / `nvcudart_hybrid64.dll` を `CUDA_PATH` または `%ProgramFiles%\NVIDIA GPU Computing Toolkit\CUDA\v*\bin\x64` から自動検出） | `qwen3-asr-1.7b:q8_0`：**空き約 3 GB 以上**<br>`qwen3-asr-0.6b:q8_0`：**空き約 1.5 GB 以上** | `qwen3-asr-1.7b:q8_0` |
+| **Vulkan GPU**（自動フォールバック） | **RTX 20/30/40**・AMD・Intel GPU | Vulkan 対応 GPU ドライバ（`vulkan-1.dll`）。**CUDA Toolkit は不要。**<br>※RTX 20/30/40 は `speech.cpp` を対象 SM で再ビルドしない限り自動的にこちらへ切り替わります。 | モデルに依存 | `qwen3-asr-0.6b:q8_0` / `haas-ja-v1.0:q8_0` |
+| **CPU 専用**（GPU 不要） | 任意の `x86_64` CPU（同梱 `ggml-cpu-*.dll` で SSE4.2 / AVX2 / AVX-512 を自動選択） | 上記「全環境で必須」以外は **不要** | **VRAM 0 MB** | `haas-ja-v1.0:q8_0` ＋ `Silero VAD v6.2` |
+
+### ソースからビルドする場合のみ（任意）
+
+| 項目 | 要件 |
+|---|---|
+| **Rust** | `x86_64-pc-windows-msvc` 安定版（[rustup.rs](https://rustup.rs/)） |
+| **Visual Studio Build Tools** | C++ によるデスクトップ開発ワークロード（MSVC リンカ＋マニフェスト／アイコン埋込用 Windows SDK `rc.exe`） |
 
 ---
 
 ## 対応モデル
 
-モデルは GUI の **「モデル・GPU」** タブからワンクリックでダウンロード・切替できます（`speech.exe pull` による SHA-256 検証付き）。モデル本体は `models/` に保存され、Git 管理対象外です。
+モデル本体はリポジトリに含まれません（`models/` は Git 管理対象外）。GUI の **「モデル・GPU」** タブからワンクリックでダウンロード・切替できます（`speech.exe pull` による SHA-256 検証付き）。
 
 | モデル ID | サイズ | 実行経路 | 語彙強化方式 | 特徴 |
 |---|---|---|---|---|
@@ -92,7 +116,7 @@ Python 依存ゼロ・100% ネイティブ **Rust** (`eframe`/`egui`) で動作�
 
 ### Silero VAD v6.2（任意・推奨）
 
-`silero-vad-309K-v6.2-F32.gguf` を `models/` 配下に配置すると、自動で CPU に常駐（VRAM 0）して有効化されます。
+`silero-vad-309K-v6.2-F32.gguf` を `models/` 配下に配置すると、自動で CPU に常駐（**VRAM 0 MB**）して有効化されます。
 
 ```powershell
 $env:SPEECH_MODEL_DIR = ".\models"
@@ -104,18 +128,39 @@ $env:SPEECH_NO_UPDATE_CHECK = "1"
 
 ---
 
-## クイックスタート
+## クイックスタート（ゼロからの手順）
 
-1. 本リポジトリをクローンまたはダウンロードします（ルート直下にビルド済み `code-voice-input.exe` を同梱）。
-2. `start_gui.vbs`（または `code-voice-input.exe`）をダブルクリックして起動します。
-3. 初回のみ **「モデル・GPU」** タブを開き、**`Qwen3-ASR 1.7B (Q8_0)`**（必要に応じて **`Haas-ASR JA v1.0 (Q8_0)`** も）をダウンロードします。
-4. 入力したいチャット欄やエディタをクリックしてカーソルを置きます。
-5. **`Left Ctrl` を少し（約 0.22 秒）長押し**して録音開始（画面下に赤い HUD が表示されたら手を離して OK）。
-6. 話し終わったら **`Left Ctrl` を 1 回軽く押す**と、変換してカーソル位置へ自動入力されます。
+クリーンな Windows 10/11 PC から動かす手順です。上から順に実行してください。
+
+1. **Microsoft Visual C++ 再頒布可能パッケージ（x64）を入れる**
+   - [Microsoft Learn](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist) から **2015–2022（x64）** をインストールします（すでに導入済みならスキップ）。
+2. **（RTX 50 シリーズ CUDA 利用時のみ）NVIDIA ドライバ ＋ CUDA Toolkit 13.x を入れる**
+   - CUDA 13 対応ドライバと [CUDA Toolkit 13.x](https://developer.nvidia.com/cuda-downloads) をインストールします。
+   - `cudart64_13.dll`・`cublas64_13.dll`・`cublasLt64_13.dll` はリポジトリに含まれないため、アプリは `CUDA_PATH` または `%ProgramFiles%\NVIDIA GPU Computing Toolkit\CUDA\v*\bin\x64` から自動検出します。
+   - ※RTX 20/30/40・AMD・Intel・CPU 専用環境ではこの手順は不要です（自動で Vulkan/CPU を使用します）。
+3. **本リポジトリをクローン／ダウンロードする**
+   - 書き込み可能なフォルダ（例：`C:\Tools\CodeVoiceInput-Rust`）へ展開します。ビルド済み `code-voice-input.exe`・`code-voice-input-mcp.exe`・`runtime/` は同梱済みです。
+4. **アプリを起動する**
+   - `start_gui.vbs`（または `code-voice-input.exe`）をダブルクリックし、UAC の確認画面で「はい」を選びます。
+   - 左サイドバー下部のステータス表示で、認識されたバックエンド（`CUDA0 · FlashAttention` または `Vulkan/CPU`）を確認できます。
+5. **音声モデルをダウンロードする（初回のみ）**
+   - **「モデル・GPU」** タブを開き、CUDA 環境なら **`Qwen3-ASR 1.7B (Q8_0)`**、CPU 専用（VRAM 0）なら **`Haas-ASR JA v1.0 (Q8_0)`** をダウンロードします。
+   - （任意）上のコマンドで **Silero VAD v6.2** も入れておくと、無音や打鍵音が自動で除外されます。
+6. **任意の入力欄で音声入力する**
+   - 入力したいチャット欄やエディタをクリックしてカーソルを置きます。
+   - **`Left Ctrl` を少し（約 0.22 秒）長押し**して録音開始（画面下に HUD が表示されたら手を離して OK）。
+   - 話し終わったら **`Left Ctrl` を 1 回軽く押す**と、変換してカーソル位置へ自動入力されます。
 
 > **左利き設定**: **「ショートカット & 入力方式」** カード右上の **「左利き」** チェックを有効にすると、録音開始・終了のコントロールキーが `Right Ctrl` に切り替わります（同じ長押し開始・1 回押し停止／ショートカット競合なし）。
 
-> **CUDA 13 ランタイム DLL について**: `cudart64_13.dll`・`cublas64_13.dll`・`cublasLt64_13.dll` はリポジトリに含まれません。NVIDIA GPU 環境では `CUDA_PATH` または `%ProgramFiles%\NVIDIA GPU Computing Toolkit\CUDA\v*\bin\x64` から自動検出されます。
+### うまく動かない時の確認ポイント
+
+| 症状 | 原因・対処 |
+|---|---|
+| `VCRUNTIME140.dll` が見つからないと表示される | **Microsoft Visual C++ 2015–2022 再頒布可能パッケージ（x64）** をインストールしてください。 |
+| RTX 50 なのにサイドバーが `Vulkan/CPU` になる | **CUDA Toolkit 13.x** の導入を確認し、`.\code-voice-input.exe devices` で検出結果を確認してください。 |
+| モデルがダウンロードできない | ネット接続、`models/` フォルダへの書込権限、セキュリティソフトによる `speech.exe` のブロック有無を確認してください。 |
+| 自動貼り付けが入らない | UAC 昇格付きで起動していること、および波形上部の **「入力先」** に対象ウィンドウ名が表示されていることを確認してください。 |
 
 ---
 

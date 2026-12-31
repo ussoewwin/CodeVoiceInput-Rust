@@ -11,7 +11,7 @@
   </tr>
 </table>
 
-<p align="center"><a href="CHANGELOG.md"><b>Changelog (v1.0.3)</b></a> · <a href="#system-requirements">System Requirements</a> · <a href="#quick-start">Quick Start</a></p>
+<p align="center"><a href="CHANGELOG.md"><b>Changelog (v1.0.3)</b></a> · <a href="#system-requirements">System Requirements</a> · <a href="#quick-start-from-zero">Quick Start</a></p>
 
 A 100% native **Rust** (`eframe`/`egui`) Windows desktop voice input tool built for programming, technical writing, and local AI development workflows. No Python runtime required.
 
@@ -59,27 +59,53 @@ Powered by **speech.cpp v0.19.0** (`speech.dll` C ABI) with a bundled **CUDA Fla
 
 ## System Requirements
 
-| Component | Requirement / Notes |
-|---|---|
-| **OS** | Windows 10 / 11 (64-bit, `x86_64`) |
-| **Python** | Not required (100% native Rust) |
-| **Runtime Libraries** | Microsoft Visual C++ Redistributable (x64, `VCRUNTIME140.dll`) and an OpenGL-capable display driver (for the `eframe` GUI) |
-| **Microphone** | Any Windows audio input device (`winmm.dll`, 16 kHz mono PCM) |
-| **GPU — CUDA FlashAttention** (`runtime/speech-cuda/`) | NVIDIA Blackwell GPU (RTX 50 series; bundled `ggml-cuda.dll` targets `sm_120a`), CUDA 13-capable NVIDIA driver, and **CUDA Toolkit 13.x** (`cublas64_13.dll` / `cudart64_13.dll` auto-discovered via `CUDA_PATH` or `%ProgramFiles%\NVIDIA GPU Computing Toolkit\CUDA\v*\bin\x64`). Other NVIDIA architectures (e.g., RTX 20/30/40) automatically fall back to the bundled Vulkan/CPU runtime unless `speech.cpp` is rebuilt for that SM architecture. |
-| **GPU / CPU Fallback** (`runtime/speech/`) | Any Vulkan-capable GPU (NVIDIA / AMD / Intel) or `x86_64` CPU (auto-dispatches SSE4.2 / AVX2 / AVX-512 via bundled `ggml-cpu-*.dll`). `haas-ja-v1.0:q8_0` and `Silero VAD v6.2` run natively on CPU with **0 MB VRAM**. |
-| **VRAM** | ~3 GB+ free recommended for `qwen3-asr-1.7b:q8_0` (~1.5 GB+ for `qwen3-asr-0.6b:q8_0`); **0 MB VRAM** in CPU-only mode (`haas-ja-v1.0:q8_0` + Silero VAD) |
-| **System RAM** | 8 GB minimum (16 GB+ recommended) |
-| **Storage** | ~120 MB for the app and bundled runtimes + ~0.7–2.5 GB per downloaded GGUF model (`models/`) |
-| **Network** | Only required for initial model downloads (`speech.exe pull`); fully offline during normal use |
-| **Build from Source** *(optional)* | Rust (`x86_64-pc-windows-msvc`) + Visual Studio Build Tools (MSVC) |
+Starting from a clean Windows 10/11 PC, the sections below separate **what is already bundled**, **what you must install**, and **which mode fits your PC**.
 
-> **Administrator Elevation (UIPI)**: `code-voice-input.exe` embeds a Windows UAC `requireAdministrator` manifest (and `start_gui.vbs` elevates via `runas`), so it launches with Administrator privileges automatically. This allows global hotkeys and `SendInput` (`Ctrl+V`) auto-paste to work reliably in both standard and elevated (Administrator) applications without extra setup.
+### Already Included (No Setup Needed)
+
+| Item | Included |
+|---|---|
+| `code-voice-input.exe` & `code-voice-input-mcp.exe` | Yes (prebuilt binaries at the repository root) |
+| `speech.cpp v0.19.0` runtimes (`runtime/speech-cuda/`, `runtime/speech/`) | Yes (`~112.2 MB`; CUDA, Vulkan, and CPU DLLs) |
+| Japanese UI fonts (`Zen Maru Gothic`) & app assets | Yes |
+| **Python** | **Not required** (100% native Rust) |
+| **Rust / Visual Studio Build Tools** | **Not required** unless building from source |
+
+### Required on All PCs (Mandatory Minimum)
+
+| Component | Requirement / How to Prepare |
+|---|---|
+| **OS** | Windows 10 or 11 (64-bit, `x86_64`) |
+| **Microsoft Visual C++ Redistributable (x64)** | **Required** (`VCRUNTIME140.dll`, imported by both `code-voice-input.exe` and `code-voice-input-mcp.exe`). Install the **2015–2022 (x64)** package from [Microsoft Learn](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist) if missing. |
+| **Display Driver (OpenGL)** | Any standard OpenGL-capable graphics driver (`OPENGL32.dll`, used by the `eframe` GUI) |
+| **Microphone** | Any working Windows audio input device (`winmm.dll`, captured at 16 kHz mono PCM) |
+| **System RAM** | 8 GB minimum (16 GB+ recommended) |
+| **Storage** | **~132 MB** for the repository (exes + bundled runtimes) + **~0.66–2.29 GB per downloaded GGUF model** in `models/` |
+| **Internet** | Required **only once** to download models (`speech.exe pull` via the GUI); fully offline during normal use |
+| **Administrator Privileges (UAC)** | `code-voice-input.exe` embeds a `requireAdministrator` manifest (and `start_gui.vbs` elevates via `runas`). Approve the UAC prompt on launch so global hotkeys and `Ctrl+V` auto-paste work across both standard and Administrator apps (UIPI). |
+
+### Choose Your Execution Mode (GPU / CPU)
+
+You only need **one** of the following paths:
+
+| Mode | Hardware | Extra Software Needed | VRAM Needed | Recommended Model |
+|---|---|---|---|---|
+| **CUDA FlashAttention** *(fastest)* | **NVIDIA RTX 50 series (Blackwell)** — bundled `ggml-cuda.dll` targets `sm_120a` | 1. CUDA 13-capable NVIDIA driver<br>2. **[CUDA Toolkit 13.x](https://developer.nvidia.com/cuda-downloads)** (`cublas64_13.dll`, `cudart64_13.dll`, `nvcudart_hybrid64.dll` auto-discovered via `CUDA_PATH` or `%ProgramFiles%\NVIDIA GPU Computing Toolkit\CUDA\v*\bin\x64`) | **~3 GB+ free** (`qwen3-asr-1.7b:q8_0`) or **~1.5 GB+ free** (`qwen3-asr-0.6b:q8_0`) | `qwen3-asr-1.7b:q8_0` |
+| **Vulkan GPU** *(automatic fallback)* | **RTX 20/30/40**, AMD, or Intel GPU | Vulkan-capable GPU driver (`vulkan-1.dll`). **No CUDA Toolkit needed.** *(RTX 20/30/40 fall back here unless `speech.cpp` is rebuilt for that SM architecture.)* | Depends on model | `qwen3-asr-0.6b:q8_0` or `haas-ja-v1.0:q8_0` |
+| **CPU-only** *(no GPU required)* | Any `x86_64` CPU (auto-dispatches SSE4.2 / AVX2 / AVX-512 via bundled `ggml-cpu-*.dll`) | None beyond the mandatory requirements above | **0 MB VRAM** | `haas-ja-v1.0:q8_0` + `Silero VAD v6.2` |
+
+### Optional (Only When Building from Source)
+
+| Component | Requirement |
+|---|---|
+| **Rust** | Stable toolchain (`x86_64-pc-windows-msvc`) via [rustup.rs](https://rustup.rs/) |
+| **Visual Studio Build Tools** | C++ build tools workload (MSVC linker + Windows SDK `rc.exe` for embedding the manifest and `.exe` icon) |
 
 ---
 
 ## Supported Models
 
-Download and switch models from the **Model & GPU** tab (fetched with SHA-256 verification via `speech.exe pull`). Model weights are stored in `models/` and excluded from Git.
+Model files are **not** included in the repository (`models/` is excluded from Git). Download and switch models from the **モデル・GPU (Model & GPU)** tab (fetched with SHA-256 verification via `speech.exe pull`).
 
 | Model ID | Size | Runtime | Hint Mechanism | Notes |
 |---|---|---|---|---|
@@ -89,7 +115,7 @@ Download and switch models from the **Model & GPU** tab (fetched with SHA-256 ve
 | `reazonspeech-v2:q8_0` | 0.66 GB | CUDA0 / CPU | — | Japanese FastConformer |
 | `cohere-transcribe-2.0:q8_0` | 2.29 GB | CUDA0 | — | Multilingual batch recognition |
 
-### Optional Silero VAD v6.2
+### Optional Silero VAD v6.2 (Recommended)
 
 Place `silero-vad-309K-v6.2-F32.gguf` anywhere under `models/` (or fetch it once with `speech.exe`):
 
@@ -99,22 +125,43 @@ $env:SPEECH_NO_UPDATE_CHECK = "1"
 .\runtime\speech-cuda\speech.exe pull silero-vad
 ```
 
-When present, Silero VAD v6.2 loads automatically on CPU (0 MB VRAM). Without it, the app falls back to built-in RMS silence trimming.
+When present, Silero VAD v6.2 loads automatically on CPU (**0 MB VRAM**). Without it, the app falls back to built-in RMS silence trimming.
 
 ---
 
-## Quick Start
+## Quick Start (From Zero)
 
-1. Clone or download this repository (a prebuilt `code-voice-input.exe` is included at the repository root).
-2. Double-click `start_gui.vbs` (or `code-voice-input.exe`).
-3. On first launch, open the **モデル・GPU (Model & GPU)** tab and download **`Qwen3-ASR 1.7B (Q8_0)`** (and optionally **`Haas-ASR JA v1.0 (Q8_0)`**).
-4. Click any text input box (editor, terminal, chat window, browser).
-5. **Hold `Left Ctrl` briefly (~0.22 s)** to start recording (the floating HUD appears; release the key and speak normally).
-6. **Tap `Left Ctrl` once** to stop recording, transcribe, and auto-paste directly into the focused input box.
+Follow these steps in order on a fresh Windows 10/11 PC:
+
+1. **Install Microsoft Visual C++ Redistributable (x64)**
+   - Download and install the 2015–2022 **x64** package from [Microsoft Learn](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist). *(Skip if already installed.)*
+2. **(RTX 50 series CUDA mode only) Install NVIDIA Driver + CUDA Toolkit 13.x**
+   - Install a CUDA 13-capable NVIDIA driver and [CUDA Toolkit 13.x](https://developer.nvidia.com/cuda-downloads).
+   - `cudart64_13.dll`, `cublas64_13.dll`, and `cublasLt64_13.dll` are not redistributed in this repository; the app locates them automatically via `CUDA_PATH` or `%ProgramFiles%\NVIDIA GPU Computing Toolkit\CUDA\v*\bin\x64`.
+   - *(On RTX 20/30/40, AMD, Intel, or CPU-only PCs, skip this step — the app uses Vulkan/CPU automatically.)*
+3. **Download or clone this repository**
+   - Place the folder anywhere writable (e.g., `C:\Tools\CodeVoiceInput-Rust` — prebuilt `code-voice-input.exe`, `code-voice-input-mcp.exe`, and `runtime/` are already included).
+4. **Launch the app**
+   - Double-click `start_gui.vbs` (or `code-voice-input.exe`) and approve the Windows UAC prompt.
+   - Check the sidebar status badge to confirm which backend started (`CUDA0 · FlashAttention` or `Vulkan/CPU`).
+5. **Download a speech model (first run only)**
+   - Open the **モデル・GPU (Model & GPU)** tab and download **`Qwen3-ASR 1.7B (Q8_0)`** (recommended for CUDA) or **`Haas-ASR JA v1.0 (Q8_0)`** (recommended for CPU-only / 0 MB VRAM).
+   - *(Optional)* Pull **Silero VAD v6.2** using the command above so silence/key clicks are filtered automatically.
+6. **Start dictating into any app**
+   - Click any text input box (editor, terminal, chat window, browser).
+   - **Hold `Left Ctrl` briefly (~0.22 s)** to start recording (the floating HUD appears; release the key and speak normally).
+   - **Tap `Left Ctrl` once** to stop recording, transcribe, and auto-paste directly into the focused input box.
 
 > **Left-handed layout**: Check **左利き** in the top-right of the **Shortcut & Input Mode** card to switch the start/stop control key to `Right Ctrl` with identical combo-safe hold/tap behavior.
 
-> **CUDA 13 runtime DLLs**: `cudart64_13.dll`, `cublas64_13.dll`, and `cublasLt64_13.dll` are not redistributed in this repository. On NVIDIA GPUs they are automatically discovered via `CUDA_PATH` or `%ProgramFiles%\NVIDIA GPU Computing Toolkit\CUDA\v*\bin\x64`.
+### Quick Troubleshooting
+
+| Symptom | Check / Fix |
+|---|---|
+| Error saying `VCRUNTIME140.dll` is missing | Install **Microsoft Visual C++ 2015–2022 Redistributable (x64)**. |
+| Sidebar shows `Vulkan/CPU` instead of `CUDA0` on an RTX 50 GPU | Confirm **CUDA Toolkit 13.x** is installed and run `.\code-voice-input.exe devices` to inspect detected DLLs and devices. |
+| Model tab fails to download | Ensure internet access and write permission to the `models/` folder (no antivirus/firewall block on `speech.exe`). |
+| Voice input does not paste into an app | Confirm the app started elevated (UAC approved) and check the target window name (`入力先`) shown above the waveform bar. |
 
 ---
 
