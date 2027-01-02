@@ -13,6 +13,18 @@
 
 ---
 
+## [v1.0.4](releases/v1.0.4.md) — 2027-01-02
+
+### 汎用読み上げ小数・複合漢数字正規化 & ゼロからの導入ガイド整備
+- `src/vocab.rs` に `parse_spoken_fraction()` を追加し、`normalize_spoken_versions()` を任意桁の読み上げ小数（`零点九五 → 0.95`、`零点零零一二五 → 0.00125`、`ゼロ点八七五 → 0.875`、`ゼロ点ゼロファイブ → 0.05`、`一点二五 → 1.25`、`三点一四一五九 → 3.14159`）へ拡張（`零点を取った`、`一点だけ確認します`、`一点二だけ確認` は誤変換なし）。
+- `src/vocab.rs` に `normalize_kanji_numbers()` を追加し、`百` / `千` / `万` を含む位取り漢数字（`9999万9999` まで：`三百二十五 → 325`、`千二百三十四 → 1234`、`四千九十六 → 4096`、`一万二千三百四十五 → 12345`、`一千万 → 10000000`）を正規化。熟語ガード（`八百屋`, `八百長`, `百科`, `百均`, `千葉`, `万死`, `千万`, `何百`, `数千`）・単体 `百`/`千` の文脈ガード・`postprocess_with_trace()` の `kanji_number` トレースを内蔵。
+- `postprocess_with_trace()` の実行順を変更し、数値正規化をリテラル置換／正規表現より先に実行（既存の短い数値リテラルによる途中分断を防止）。`has_version_prefix()` に `クーダ` / `パイトーチ` / `パイソン` / `トーチ` を追加。
+- `src/vocab.rs` に単体テスト 2 件（ライブラリ単体テスト計 9 件）、`code-voice-input-mcp.exe --self-test` に `test_vocab` 検証 2 件を追加。
+- 日英 README（`README.md` / `ja/README.md`）の動作環境・クイックスタートをゼロの Windows 環境向けに全面整理。同梱済み項目、全環境必須項目（Windows 10/11 x64、Visual C++ 2015–2022 再頒布可能パッケージ x64 `VCRUNTIME140.dll`、OpenGL、マイク、RAM、追跡ファイル約 `143 MB`＋モデル容量、UAC 昇格）、3 実行モード（RTX 50 CUDA 13：`cublas64_13.dll` / `cublasLt64_13.dll` / `cudart64_13.dll`、Vulkan フォールバック、CPU 専用 VRAM 0 MB）、ビルド時要件（Visual Studio Build Tools + Windows SDK `rc.exe`）を明確化。
+- `Code → Download ZIP` / `git clone` 手順、`code-voice-input.exe` 直接起動（SmartScreen / VBScript 補足）、初回「未ロード」状態と CPU 専用時の `Haas-ASR JA v1.0` 選択、全環境共通の `.\runtime\speech\speech.exe pull silero-vad`、Windows マイクプライバシー設定を含むトラブルシューティング表、および `mcp_config.json` 例パス（`C:\Tools\CodeVoiceInput-Rust`）を整備。
+
+---
+
 ## [v1.0.3](releases/v1.0.3.md) — 2026-12-30
 
 ### タスクトレイ収納・単一パス辞書置換・MCP 拡張（18 ツール）

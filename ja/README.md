@@ -11,7 +11,7 @@
   </tr>
 </table>
 
-<p align="center"><a href="CHANGELOG.md"><b>変更履歴 / Changelog (v1.0.3)</b></a> · <a href="#動作環境">動作環境</a> · <a href="#クイックスタートゼロからの手順">クイックスタート</a></p>
+<p align="center"><a href="CHANGELOG.md"><b>変更履歴 / Changelog (v1.0.4)</b></a> · <a href="#動作環境">動作環境</a> · <a href="#クイックスタートゼロからの手順">クイックスタート</a></p>
 
 Python 依存ゼロ・100% ネイティブ **Rust** (`eframe`/`egui`) で動作する、プログラミング・技術文書・ローカル AI 開発向けの Windows 常駐音声入力ツールです。
 
@@ -267,7 +267,7 @@ copy target\release\code-voice-input-mcp.exe .\code-voice-input-mcp.exe
 
 ## 変更履歴
 
-リリース履歴は [ja/CHANGELOG.md](CHANGELOG.md) を参照してください（最新: **v1.0.3**）。
+リリース履歴は [ja/CHANGELOG.md](CHANGELOG.md) を参照してください（最新: **v1.0.4**）。
 
 ---
 

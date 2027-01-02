@@ -13,6 +13,18 @@ All notable changes to **CodeVoiceInput-Rust** are documented in this file.
 
 ---
 
+## [v1.0.4](https://github.com/ussoewwin/CodeVoiceInput-Rust/releases/tag/v1.0.4) — 2027-01-02
+
+### Generic Spoken Decimals, Compound Kanji Numbers & Zero-to-Running Setup Docs
+- Added `parse_spoken_fraction()` and extended `normalize_spoken_versions()` in `src/vocab.rs` for arbitrary-length spoken decimals (`零点九五 → 0.95`, `零点零零一二五 → 0.00125`, `ゼロ点八七五 → 0.875`, `ゼロ点ゼロファイブ → 0.05`, `一点二五 → 1.25`, `三点一四一五九 → 3.14159`) while preserving ordinary prose (`零点を取った`, `一点だけ確認します`, `一点二だけ確認`).
+- Added `normalize_kanji_numbers()` in `src/vocab.rs` for place-value Kanji numbers containing `百`, `千`, or `万` up to `9999万9999` (`三百二十五 → 325`, `千二百三十四 → 1234`, `四千九十六 → 4096`, `一万二千三百四十五 → 12345`, `一千万 → 10000000`), with idiom guards (`八百屋`, `八百長`, `百科`, `百均`, `千葉`, `万死`, `千万`, `何百`, `数千`), bare-unit context guards (`サイズを百に変更 → サイズを100に変更`), and `kanji_number` trace steps in `postprocess_with_trace()`.
+- Reordered `postprocess_with_trace()` so spoken-version and Kanji-number normalizers run before literal and regex replacements (preventing shorter legacy numeric entries in `vocab.json` from splitting longer spoken numbers) and added katakana version keywords (`クーダ`, `パイトーチ`, `パイソン`, `トーチ`) to `has_version_prefix()`.
+- Added 2 unit tests in `src/vocab.rs` (9 library unit tests total) and 2 `test_vocab` checks in `code-voice-input-mcp.exe --self-test`.
+- Reorganized EN/JA READMEs (`README.md`, `ja/README.md`) for clean-PC setup: separated bundled items, mandatory requirements (Windows 10/11 x64, Visual C++ 2015–2022 Redistributable x64 `VCRUNTIME140.dll`, OpenGL, microphone, RAM, ~143 MB tracked files + model storage, UAC elevation), 3 execution modes (RTX 50 CUDA 13 with `cublas64_13.dll` / `cublasLt64_13.dll` / `cudart64_13.dll`, Vulkan fallback, CPU-only 0 MB VRAM), and optional source-build tools (Visual Studio Build Tools + Windows SDK `rc.exe`).
+- Rewrote Quick Start as a step-by-step zero-to-running guide covering `Code → Download ZIP` / `git clone`, direct `code-voice-input.exe` launch (with SmartScreen and VBScript notes), unloaded first-run state / CPU-only `Haas-ASR JA v1.0` selection, universal `.\runtime\speech\speech.exe pull silero-vad`, troubleshooting table (including Windows Microphone privacy), and standardized `mcp_config.json` path (`C:\Tools\CodeVoiceInput-Rust`).
+
+---
+
 ## [v1.0.3](https://github.com/ussoewwin/CodeVoiceInput-Rust/releases/tag/v1.0.3) — 2026-12-30
 
 ### System Tray Minimize, Single-Pass Vocab & MCP Tooling (18 Tools)
