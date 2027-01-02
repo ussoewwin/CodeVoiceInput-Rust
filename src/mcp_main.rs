@@ -984,6 +984,8 @@ fn run_self_test(root: &Path) -> i32 {
         ("test_vocab", json!({ "text": "縫着とピングとlead meと左聞き" })),
         ("test_vocab", json!({ "text": "四点二点一ポストスリー" })),
         ("test_vocab", json!({ "text": "一点だけ確認" })),
+        ("test_vocab", json!({ "text": "零点零零一二五とゼロ点八七五と三百二十五" })),
+        ("test_vocab", json!({ "text": "八百屋と万死と零点を取った" })),
         ("get_history", json!({ "limit": 5, "only_transcriptions": true })),
         ("rescan_dirs", json!({})),
     ]
@@ -1010,8 +1012,14 @@ fn run_self_test(root: &Path) -> i32 {
                 && text.contains("matched_rules")
         } else if idx == 5 {
             text.contains("4.2.1.post3") && text.contains("matched_rules")
-        } else if idx == 6 {
+        } else if idx == 6 || idx == 8 {
             text.contains(r#""changed": false"#)
+        } else if idx == 7 {
+            text.contains("0.00125")
+                && text.contains("0.875")
+                && text.contains("325")
+                && text.contains("spoken_version")
+                && text.contains("kanji_number")
         } else if name == "get_vocab" {
             text.contains("totals")
                 && text.contains("prompt_term_limit")

@@ -578,6 +578,26 @@ impl VocabManager {
             });
             return (String::new(), trace);
         }
+        let next = normalize_spoken_versions(&text);
+        if next != text {
+            trace.push(VocabTraceStep {
+                kind: "spoken_version".to_string(),
+                rule: "normalize_spoken_versions".to_string(),
+                before: text,
+                after: next.clone(),
+            });
+            text = next;
+        }
+        let next = normalize_kanji_numbers(&text);
+        if next != text {
+            trace.push(VocabTraceStep {
+                kind: "kanji_number".to_string(),
+                rule: "normalize_kanji_numbers".to_string(),
+                before: text,
+                after: next.clone(),
+            });
+            text = next;
+        }
         text = self.apply_literal_replacements(&text, &mut trace);
         for (re, pattern, dst, flags) in &self.compiled_regex {
             let next = re.replace_all(&text, dst.as_str()).into_owned();
@@ -590,16 +610,6 @@ impl VocabManager {
                 });
                 text = next;
             }
-        }
-        let next = normalize_spoken_versions(&text);
-        if next != text {
-            trace.push(VocabTraceStep {
-                kind: "spoken_version".to_string(),
-                rule: "normalize_spoken_versions".to_string(),
-                before: text,
-                after: next.clone(),
-            });
-            text = next;
         }
         (text.trim().to_string(), trace)
     }
@@ -730,6 +740,149 @@ fn parse_spoken_uint(s: &str) -> Option<(String, usize)> {
     None
 }
 
+/// Parse a fractional digit sequence after a decimal/dot separator (`点` / `ドット` / `.`).
+/// Handles ASCII/full-width digits (preserving leading zeros), compound Kanji tens (`十五` -> `15`,
+/// `九十五` -> `95`), and arbitrary-length mixed Kanji/katakana digit sequences (`零零一二五` -> `00125`,
+/// `ゼロファイブ` -> `05`).
+fn parse_spoken_fraction(s: &str) -> Option<(String, usize)> {
+    // 1. ASCII / full-width decimal digits (preserve leading zeros)
+    let mut digit_buf = String::new();
+    let mut end = 0usize;
+    for (idx, ch) in s.char_indices() {
+        if ch.is_ascii_digit() {
+            digit_buf.push(ch);
+            end = idx + ch.len_utf8();
+        } else if ('０'..='９').contains(&ch) {
+            let mapped = char::from_u32((ch as u32) - ('０' as u32) + ('0' as u32)).unwrap();
+            digit_buf.push(mapped);
+            end = idx + ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    if !digit_buf.is_empty() {
+        return Some((digit_buf, end));
+    }
+
+    // 2. Compound Kanji ten (`十`..`九十九`, e.g. `九十五` -> `95`, `十五` -> `15`)
+    //    when not immediately followed by another Kanji digit.
+    {
+        let mut chars = s.char_indices().peekable();
+        if let Some(&(_, first_ch)) = chars.peek() {
+            if first_ch == '十' {
+                let mut consumed = first_ch.len_utf8();
+                chars.next();
+                let mut val = 10u32;
+                if let Some(&(idx, next_ch)) = chars.peek() {
+                    if let Some(d) = kanji_digit(next_ch) {
+                        if d >= 1 {
+                            val += d;
+                            consumed = idx + next_ch.len_utf8();
+                            chars.next();
+                        }
+                    }
+                }
+                let followed_by_digit = chars
+                    .peek()
+                    .and_then(|&(_, c)| kanji_digit(c))
+                    .is_some();
+                if !followed_by_digit {
+                    return Some((val.to_string(), consumed));
+                }
+            } else if let Some(first_d) = kanji_digit(first_ch) {
+                if first_d >= 1 {
+                    let mut consumed = first_ch.len_utf8();
+                    chars.next();
+                    if let Some(&(_, next_ch)) = chars.peek() {
+                        if next_ch == '十' {
+                            consumed += next_ch.len_utf8();
+                            chars.next();
+                            let mut val = first_d * 10;
+                            if let Some(&(idx2, ones_ch)) = chars.peek() {
+                                if let Some(ones) = kanji_digit(ones_ch) {
+                                    if ones >= 1 {
+                                        val += ones;
+                                        consumed = idx2 + ones_ch.len_utf8();
+                                        chars.next();
+                                    }
+                                }
+                            }
+                            let followed_by_digit = chars
+                                .peek()
+                                .and_then(|&(_, c)| kanji_digit(c))
+                                .is_some();
+                            if !followed_by_digit {
+                                return Some((val.to_string(), consumed));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. Arbitrary-length mixed Kanji / katakana single-digit sequence
+    let mut out = String::new();
+    let mut pos = 0usize;
+    while pos < s.len() {
+        let rem = &s[pos..];
+        let mut matched = false;
+        for (word, num) in [
+            ("ファイブ", "5"),
+            ("シックス", "6"),
+            ("フォー", "4"),
+            ("スリー", "3"),
+            ("セブン", "7"),
+            ("エイト", "8"),
+            ("ナイン", "9"),
+            ("キュウ", "9"),
+            ("ゼロ", "0"),
+            ("ぜろ", "0"),
+            ("イチ", "1"),
+            ("サン", "3"),
+            ("ヨン", "4"),
+            ("ロク", "6"),
+            ("ナナ", "7"),
+            ("シチ", "7"),
+            ("ハチ", "8"),
+            ("ワン", "1"),
+            ("ツー", "2"),
+        ] {
+            if rem.starts_with(word) {
+                out.push_str(num);
+                pos += word.len();
+                matched = true;
+                break;
+            }
+        }
+        if matched {
+            continue;
+        }
+        let ch = rem.chars().next().unwrap();
+        if let Some(d) = kanji_digit(ch) {
+            out.push_str(&d.to_string());
+            pos += ch.len_utf8();
+            continue;
+        }
+        if ch == 'ニ' || ch == 'ゴ' {
+            let next_ch = rem[ch.len_utf8()..].chars().next();
+            let followed_by_kana = matches!(next_ch, Some(c) if ('ァ'..='ヶ').contains(&c) || c == 'ー');
+            if !followed_by_kana {
+                out.push(if ch == 'ニ' { '2' } else { '5' });
+                pos += ch.len_utf8();
+                continue;
+            }
+        }
+        break;
+    }
+
+    if out.is_empty() {
+        None
+    } else {
+        Some((out, pos))
+    }
+}
+
 fn consume_dot_sep(s: &str) -> Option<usize> {
     for sep in ["ドット", "点", "."] {
         if s.starts_with(sep) {
@@ -806,6 +959,10 @@ fn has_version_prefix(emitted: &str) -> bool {
         "cuda",
         "rust",
         "cu",
+        "クーダ",
+        "パイトーチ",
+        "パイソン",
+        "トーチ",
     ] {
         if lower.ends_with(kw) {
             return true;
@@ -822,9 +979,10 @@ fn has_version_prefix(emitted: &str) -> bool {
     false
 }
 
-/// Normalize Japanese spoken version strings and PEP 440 `.postN` suffixes
-/// (e.g. `一点三点一ポストツー` -> `1.3.1.post2`) while avoiding false positives
-/// on ordinary prose like `一点だけ確認します`.
+/// Normalize Japanese spoken version strings, PEP 440 `.postN` suffixes
+/// (e.g. `一点三点一ポストツー` -> `1.3.1.post2`), and arbitrary-length spoken decimals
+/// (e.g. `零点九五` -> `0.95`, `零点零零一二五` -> `0.00125`, `一点二五` -> `1.25`)
+/// while avoiding false positives on ordinary prose like `一点だけ確認します` or `零点を取った`.
 pub fn normalize_spoken_versions(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     let mut i = 0usize;
@@ -835,7 +993,7 @@ pub fn normalize_spoken_versions(input: &str) -> String {
             let mut pos = first_len;
             let mut parts = vec![first_num];
             while let Some(sep_len) = consume_dot_sep(&rem[pos..]) {
-                if let Some((next_num, next_len)) = parse_spoken_uint(&rem[pos + sep_len..]) {
+                if let Some((next_num, next_len)) = parse_spoken_fraction(&rem[pos + sep_len..]) {
                     parts.push(next_num);
                     pos += sep_len + next_len;
                 } else {
@@ -844,8 +1002,13 @@ pub fn normalize_spoken_versions(input: &str) -> String {
             }
             if parts.len() >= 2 {
                 let post = consume_post_suffix(&rem[pos..]);
-                let is_version =
-                    parts.len() >= 3 || post.is_some() || has_version_prefix(&out);
+                let is_zero_decimal = parts.len() == 2 && parts[0] == "0";
+                let is_multi_digit_decimal = parts.len() == 2 && parts[1].len() >= 2;
+                let is_version = parts.len() >= 3
+                    || post.is_some()
+                    || has_version_prefix(&out)
+                    || is_zero_decimal
+                    || is_multi_digit_decimal;
                 if is_version {
                     out.push_str(&parts.join("."));
                     if let Some((post_str, post_len)) = post {
@@ -853,6 +1016,255 @@ pub fn normalize_spoken_versions(input: &str) -> String {
                         pos += post_len;
                     }
                     i += pos;
+                    continue;
+                }
+            }
+        }
+
+        let ch = rem.chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+
+    out
+}
+
+const KANJI_NUMBER_PREFIX_BLOCKLIST: &[char] = &['何', '数', '幾', '毎', '第', '小', '大'];
+
+const KANJI_NUMBER_IDIOMS: &[&str] = &[
+    // Multi-hundred idioms (longest first for safe matching)
+    "二百二十日",
+    "二百十日",
+    "五百羅漢",
+    "三百代言",
+    "八百長",
+    "八百屋",
+    "八百万",
+    // 百 idioms
+    "百貨",
+    "百科",
+    "百均",
+    "百姓",
+    "百戦",
+    "百聞",
+    "百発",
+    "百害",
+    "百歩",
+    "百出",
+    "百花",
+    "百計",
+    "百分",
+    "百年",
+    "百人",
+    "百点",
+    "百済",
+    "百合",
+    "百鬼",
+    "百舌",
+    "百葉",
+    "百折",
+    "百獣",
+    "百態",
+    // 千 idioms
+    "千葉",
+    "千代",
+    "千差",
+    "千載",
+    "千変",
+    "千秋",
+    "千鳥",
+    "千切",
+    "千尋",
+    "千客",
+    "千慮",
+    "千金",
+    "千両",
+    "千羽",
+    "千手",
+    "千本",
+    "千曲",
+    "千住",
+    "千歳",
+    "千駄",
+    "千早",
+    "千日",
+    "千枚",
+    "千軍",
+    "千里",
+    "千年",
+    "千万",
+    // 万 idioms
+    "万が一",
+    "万一",
+    "万全",
+    "万端",
+    "万能",
+    "万事",
+    "万歳",
+    "万国",
+    "万博",
+    "万年",
+    "万引",
+    "万病",
+    "万感",
+    "万華",
+    "万代",
+    "万葉",
+    "万象",
+    "万有",
+    "万雷",
+    "万策",
+    "万死",
+    "万障",
+    "万難",
+    "万民",
+    "万世",
+    "万古",
+    "万別",
+    "万丈",
+    "万般",
+    "万遍",
+    "万々",
+];
+
+const BARE_UNIT_CONTEXT_PREFIXES: &[&str] = &[
+    "サイズ", "幅", "高さ", "横", "縦", "最大", "最小", "上限", "下限", "約", "計", "合計",
+    "全", "残り", "を", "に", "は", "が", "で", "から", "まで",
+];
+
+const BARE_UNIT_CONTEXT_SUFFIXES: &[&str] = &[
+    "px", "ピクセル", "MB", "GB", "KB", "TB", "ms", "ミリ秒", "秒", "分", "時間", "回", "件",
+    "行", "文字", "個", "枚", "倍", "%", "パーセント", "に", "へ", "で", "から", "まで", "を",
+    "は", "が", "、", "。", "！", "？",
+];
+
+fn is_kanji_num_char(ch: char) -> bool {
+    kanji_digit(ch).is_some() || matches!(ch, '十' | '百' | '千' | '万')
+}
+
+/// Parse a Japanese place-value Kanji section in `1..=9999` with strictly monotonic places
+/// (`千`, `百`, `十`, ones). Returns `(value, bytes_consumed, has_hundred_or_thousand)`.
+fn parse_kanji_section(s: &str) -> Option<(u64, usize, bool)> {
+    let mut chars = s.char_indices().peekable();
+    let mut pos = 0usize;
+    let mut total = 0u64;
+    let mut has_hundred_or_thousand = false;
+    let mut max_place = u64::MAX; // strictly decreasing: 1000 > 100 > 10 > 1
+    let mut pending_digit: Option<u64> = None;
+
+    while let Some(&(idx, ch)) = chars.peek() {
+        if let Some(d) = kanji_digit(ch) {
+            if pending_digit.is_some() || d == 0 {
+                break;
+            }
+            if max_place <= 1 {
+                break;
+            }
+            pending_digit = Some(d as u64);
+            pos = idx + ch.len_utf8();
+            chars.next();
+            continue;
+        }
+        let place = match ch {
+            '千' => 1000u64,
+            '百' => 100u64,
+            '十' => 10u64,
+            _ => break,
+        };
+        if place >= max_place {
+            break;
+        }
+        let mult = pending_digit.take().unwrap_or(1);
+        total += mult * place;
+        if place >= 100 {
+            has_hundred_or_thousand = true;
+        }
+        max_place = place;
+        pos = idx + ch.len_utf8();
+        chars.next();
+    }
+
+    if let Some(d) = pending_digit {
+        if max_place > 1 {
+            total += d;
+        }
+    }
+
+    if pos == 0 || total == 0 {
+        None
+    } else {
+        Some((total, pos, has_hundred_or_thousand))
+    }
+}
+
+/// Parse a compound Kanji number containing `百`, `千`, or `万` (up to `9999万9999`).
+/// Returns `(value, bytes_consumed, char_count)`.
+fn parse_kanji_compound_number(s: &str) -> Option<(u64, usize, usize)> {
+    let (mut val, mut consumed, has_ht) = parse_kanji_section(s)?;
+    let mut has_man = false;
+    if s[consumed..].starts_with('万') {
+        has_man = true;
+        val = val.checked_mul(10_000)?;
+        consumed += '万'.len_utf8();
+        if let Some((tail_val, tail_len, _)) = parse_kanji_section(&s[consumed..]) {
+            val = val.checked_add(tail_val)?;
+            consumed += tail_len;
+        }
+    } else if !has_ht {
+        return None;
+    }
+
+    let char_count = s[..consumed].chars().count();
+    if has_man && char_count < 2 {
+        return None;
+    }
+    if let Some(next_ch) = s[consumed..].chars().next() {
+        if is_kanji_num_char(next_ch) {
+            return None;
+        }
+    }
+    Some((val, consumed, char_count))
+}
+
+/// Normalize compound Japanese Kanji numbers containing `百`, `千`, or `万`
+/// (e.g. `三百二十五` -> `325`, `千二百三十四` -> `1234`, `一万二千三百四十五` -> `12345`)
+/// while preserving common idioms (`八百屋`, `百科`, `千葉`, `万死`, `何百回`, etc.).
+pub fn normalize_kanji_numbers(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0usize;
+
+    while i < input.len() {
+        let rem = &input[i..];
+
+        // Copy known idioms verbatim so trailing characters cannot be partially converted.
+        if let Some(idiom) = KANJI_NUMBER_IDIOMS.iter().find(|w| rem.starts_with(*w)) {
+            out.push_str(idiom);
+            i += idiom.len();
+            continue;
+        }
+
+        let prev_char = out.chars().next_back();
+        let blocked_prefix = matches!(prev_char, Some(c) if KANJI_NUMBER_PREFIX_BLOCKLIST.contains(&c));
+
+        if !blocked_prefix {
+            if let Some((val, consumed, char_count)) = parse_kanji_compound_number(rem) {
+                if char_count == 1 {
+                    let has_ctx_prefix = BARE_UNIT_CONTEXT_PREFIXES
+                        .iter()
+                        .any(|p| out.ends_with(p));
+                    let tail = &rem[consumed..];
+                    let has_ctx_suffix = tail.is_empty()
+                        || BARE_UNIT_CONTEXT_SUFFIXES
+                            .iter()
+                            .any(|sfx| tail.starts_with(sfx));
+                    if has_ctx_prefix && has_ctx_suffix {
+                        out.push_str(&val.to_string());
+                        i += consumed;
+                        continue;
+                    }
+                } else {
+                    out.push_str(&val.to_string());
+                    i += consumed;
                     continue;
                 }
             }
@@ -890,6 +1302,50 @@ mod tests {
             "一点だけ確認します。三点あります。"
         );
         assert_eq!(normalize_spoken_versions("一点二だけ確認"), "一点二だけ確認");
+    }
+
+    #[test]
+    fn normalizes_spoken_decimals_without_false_positives() {
+        assert_eq!(
+            normalize_spoken_versions("零点九五を下回ったってことか。"),
+            "0.95を下回ったってことか。"
+        );
+        assert_eq!(normalize_spoken_versions("零点零零一二五"), "0.00125");
+        assert_eq!(
+            normalize_spoken_versions("ゼロ点八七五とゼロ点ゼロファイブと〇点五"),
+            "0.875と0.05と0.5"
+        );
+        assert_eq!(
+            normalize_spoken_versions("零点九十五と一点二五と三点一四一五九"),
+            "0.95と1.25と3.14159"
+        );
+        assert_eq!(normalize_spoken_versions("零点を取った"), "零点を取った");
+        assert_eq!(
+            normalize_spoken_versions("一点だけ確認します。一点二だけ確認"),
+            "一点だけ確認します。一点二だけ確認"
+        );
+    }
+
+    #[test]
+    fn normalizes_compound_kanji_numbers_without_false_positives() {
+        assert_eq!(
+            normalize_kanji_numbers("サイズを三百に変更して"),
+            "サイズを300に変更して"
+        );
+        assert_eq!(
+            normalize_kanji_numbers("三百二十五と千二百三十四と四千九十六と一万二千三百四十五"),
+            "325と1234と4096と12345"
+        );
+        assert_eq!(
+            normalize_kanji_numbers("百二十八と五百十二と千九百二十と一千万"),
+            "128と512と1920と10000000"
+        );
+        assert_eq!(
+            normalize_kanji_numbers("サイズを百に変更して約千件を確認"),
+            "サイズを100に変更して約1000件を確認"
+        );
+        let idioms = "八百屋と八百長と百科事典と百均と何百回と数千件と千葉と万死に値するとは残念千万と十分に確認";
+        assert_eq!(normalize_kanji_numbers(idioms), idioms);
     }
 
     fn make_test_mgr(data: VocabData) -> VocabManager {
@@ -950,13 +1406,14 @@ mod tests {
             .insert("縫着".to_string(), "Nunchaku".to_string());
         let mgr = make_test_mgr(data);
 
-        let (out, trace) = mgr.postprocess_with_trace("ダウンローダーと縫着とlead me一点三点一ポストツー");
-        assert_eq!(out, "ダウンローダーとNunchakuとREADME1.3.1.post2");
+        let (out, trace) = mgr.postprocess_with_trace("ダウンローダーと縫着とlead meの一点三点一ポストツーと三百二十五");
+        assert_eq!(out, "ダウンローダーとNunchakuとREADMEの1.3.1.post2と325");
         let kinds: Vec<&str> = trace.iter().map(|s| s.kind.as_str()).collect();
+        assert!(kinds.contains(&"spoken_version"));
+        assert!(kinds.contains(&"kanji_number"));
         assert!(kinds.contains(&"literal_guard"));
         assert!(kinds.contains(&"literal"));
         assert!(kinds.contains(&"regex"));
-        assert!(kinds.contains(&"spoken_version"));
 
         let (blocked, btrace) = mgr.postprocess_with_trace("ご視聴ありがとうございました。");
         assert_eq!(blocked, "");
